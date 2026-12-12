@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"freeair/internal/discovery"
+)
+
+type options struct {
+	name          string
+	port, index   int
+	list, verbose bool
+}
+
+func parse(args []string, output io.Writer, hostname func() (string, error)) (options, error) {
+	var o options
+	f := flag.NewFlagSet("FreeAir", flag.ContinueOnError)
+	f.SetOutput(output)
+	f.Usage = func() {
+		fmt.Fprintln(output, "FreeAir — Windows AirPlay discovery only (no mirroring yet)\nUsage: FreeAir.exe [options]")
+		f.PrintDefaults()
+	}
+	f.StringVar(&o.name, "name", "", "Receiver name (defaults to this PC's name)")
+	f.IntVar(&o.port, "port", 7000, "TCP port (1–65535)")
+	f.IntVar(&o.index, "interface", 0, "Private network adapter index (automatic if omitted)")
+	f.BoolVar(&o.list, "list-interfaces", false, "Show adapters and eligibility, then exit")
+	f.BoolVar(&o.verbose, "verbose", false, "Show registration details and startup time")
+	if err := f.Parse(args); err != nil {
+		return o, err
+	}
+	if f.NArg() != 0 {
+		return o, errors.New("unexpected argument; see --help")
+	}
+	if o.port < 1 || o.port > 65535 {
+		return o, errors.New("--port must be 1–65535")
+	}
+	var named, indexed bool
+	f.Visit(func(v *flag.Flag) {
+		switch v.Name {
+		case "name":
+			named = true
+		case "interface":
+			indexed = true
+		}
+	})
+	if indexed && o.index <= 0 {
+		return o, errors.New("--interface requires a positive index; see --list-interfaces")
+	}
+	if o.list {
+		return o, nil
+	}
+	if !named {
+		var err error
+		o.name, err = hostname()
+		if err != nil {
+			return o, fmt.Errorf("cannot read PC name; supply --name: %w", err)
+		}
+	}
+	if strings.TrimSpace(o.name) == "" {
+		return o, errors.New("supply a nonblank --name")
+	}
+	return o, nil
+}
+
+func run() error {
+	start := time.Now()
+	o, err := parse(os.Args[1:], os.Stdout, os.Hostname)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	all, err := discovery.Adapters()
+	if err != nil {
+		return err
+	}
+	if o.list {
+		for _, a := range all {
+			status := a.Excluded
+			if status == "" {
+				status = "Private " + a.IP.String()
+			}
+			fmt.Printf("%d\t%s\t%s\n", a.Index, a.Name, status)
+		}
+		return nil
+	}
+	a, err := discovery.Select(all, o.index)
+	if err != nil {
+		return err
+	}
+	id, err := discovery.DeviceID()
+	if err != nil {
+		return fmt.Errorf("device identity: %w", err)
+	}
+	records, err := discovery.Records(o.name, id, uint16(o.port))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	fmt.Printf("FreeAir | Discovery only\nReceiver: %s\nPrivate network: %s (%d)\nTCP: %s:%d\n", o.name, a.Name, a.Index, a.IP, o.port)
+	return discovery.Run(ctx, a, records, discovery.Adapters, discovery.Register, func() {
+		if o.verbose {
+			fmt.Printf("Registered _airplay._tcp and _raop._tcp via Windows mDNS (UDP 5353) in %s\n", time.Since(start).Round(time.Millisecond))
+		}
+		fmt.Println("Advertised. Check Screen Mirroring on your Mac. Streaming is not available yet.\nPress Ctrl+C to stop.")
+	})
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "FreeAir:", err)
+		os.Exit(1)
+	}
+}

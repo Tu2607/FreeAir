@@ -1,6 +1,8 @@
 # Implementation specifications
 
-No implementation steps have been approved yet.
+| Step | Specification | Status |
+| --- | --- | --- |
+| 001 | [Discovery](001-discovery.md) | Approved |
 
 Use sequential names such as `001-discovery.md`. Present the draft and path for approval before saving the agreed specification and starting implementation.
 
