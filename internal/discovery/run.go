@@ -21,9 +21,9 @@ func Run(parent context.Context, a Adapter, records []Service, adapters func() (
 		if e != nil {
 			return e
 		}
-		current, e := Select(all, a.Index)
+		current, e := Select(all, a.Index, a.Profile == Public)
 		if e != nil {
-			return e
+			return fmt.Errorf("selected network changed or unavailable: %w", e)
 		}
 		if current != a {
 			return errors.New("selected network changed; restart FreeAir")

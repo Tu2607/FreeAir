@@ -1,6 +1,6 @@
 # Discovery networking
 
-Step 001 targets one physical Ethernet or Wi-Fi adapter on a trusted home LAN. Windows must classify the connection as Private. A nonzero adapter index is mandatory for native registration. Automatic selection requires exactly one eligible adapter with one usable IPv4 address. An explicit index cannot bypass these checks.
+Step 001 targets one physical Ethernet or Wi-Fi adapter on a trusted home LAN. Automatic selection requires Private. On a trusted LAN classified Public, use `--interface <index> --allow-public` for one run. Domain, uncertain and conflicting profiles stay excluded. FreeAir stops on profile changes. Windows firewall policy may still block discovery. A nonzero adapter index is mandatory for native registration. Automatic selection requires exactly one eligible adapter with one usable IPv4 address. The override only changes the accepted profile category.
 
 | Transport | Owner and scope | Purpose and lifetime |
 | --- | --- | --- |

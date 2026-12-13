@@ -24,8 +24,8 @@ func (o *comObject) get(slot int, out unsafe.Pointer) error {
 }
 
 type profile struct {
-	network windows.GUID
-	private bool
+	network  windows.GUID
+	category string
 }
 
 var createInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
@@ -68,7 +68,7 @@ func networkProfiles() (map[windows.GUID]profile, error) {
 			return nil, err
 		}
 		if prev, ok := profiles[id]; ok && prev != p {
-			p.private = false
+			p = profile{}
 		}
 		profiles[id] = p
 	}
@@ -92,6 +92,11 @@ func connectionProfile(conn *comObject) (windows.GUID, profile, error) {
 	if err := network.get(18, unsafe.Pointer(&category)); err != nil {
 		return id, p, err
 	} // GetCategory
-	p.private = category == 1 // NLM_NETWORK_CATEGORY_PRIVATE
+	switch category {
+	case 0: // NLM_NETWORK_CATEGORY_PUBLIC
+		p.category = Public
+	case 1: // NLM_NETWORK_CATEGORY_PRIVATE
+		p.category = Private
+	}
 	return id, p, nil
 }

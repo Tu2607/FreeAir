@@ -33,3 +33,16 @@ func TestOptions(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+func TestPublicFlag(t *testing.T) {
+	host := func() (string, error) { return "Tu-PC", nil }
+	for _, args := range [][]string{{"--allow-public"}, {"--allow-public", "--interface", "0"}, {"--interface", "-1", "--allow-public"}} {
+		if _, err := parse(args, io.Discard, host); err == nil {
+			t.Error(args)
+		}
+	}
+	o, err := parse([]string{"--interface", "5", "--allow-public", "--verbose"}, io.Discard, host)
+	if err != nil || !o.allowPublic || o.index != 5 || !o.verbose || o.name != "Tu-PC" {
+		t.Fatal(o, err)
+	}
+}

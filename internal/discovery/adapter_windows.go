@@ -29,10 +29,14 @@ func Adapters() ([]Adapter, error) {
 		case row.InterfaceAndOperStatusFlags&1 == 0 || (row.Type != 6 && row.Type != 71) || row.TunnelType != 0 || row.PhysicalMediumType == 10:
 			// HardwareInterface flag, Ethernet / IEEE 802.11, excluding Bluetooth.
 			a.Excluded = "requires physical Ethernet or Wi-Fi"
-		case !profiles[row.InterfaceGuid].private:
-			a.Excluded = "Windows profile is not verified Private"
 		default:
-			a.Identity = row.InterfaceGuid.String() + profiles[row.InterfaceGuid].network.String()
+			profile := profiles[row.InterfaceGuid]
+			if profile.category == "" || profile.network == (windows.GUID{}) {
+				a.Excluded = "Windows profile is not verified Public or Private"
+				break
+			}
+			a.Profile = profile.category
+			a.Identity = row.InterfaceGuid.String() + profile.network.String()
 			addrs, err := i.Addrs()
 			if err != nil {
 				a.Excluded = "cannot read addresses"

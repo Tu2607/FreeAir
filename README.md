@@ -4,7 +4,7 @@ A Windows x64 AirPlay receiver in development. This build tests discovery only. 
 
 ## Try discovery
 
-Connect both devices to the same trusted LAN. Use a Private Windows network profile. Run the executable from PowerShell as a standard user.
+Connect both devices to the same trusted LAN. Automatic selection requires a Private Windows network profile. Run the executable from PowerShell as a standard user.
 
 ```powershell
 .\FreeAir.exe --verbose
@@ -18,6 +18,14 @@ If the PC has several eligible adapters, list them and use the index shown for t
 .\FreeAir.exe --list-interfaces
 .\FreeAir.exe --interface 7 --name "Living Room TV" --port 7000
 ```
+
+If Windows labels your trusted home LAN Public, check the index with `--list-interfaces` and opt in for this run only. For example, for adapter 5 run
+
+```powershell
+.\FreeAir.exe --interface 5 --allow-public --verbose
+```
+
+Local peers can discover the name, ID and endpoint. Avoid shared or untrusted networks. A change of profile stops discovery. Windows network settings remain unchanged.
 
 Use `--help` for all options. No installation or automatic firewall edits. See [network scope](docs/NETWORKING.md) and [Windows and Mac checks](docs/TESTING.md) before changing firewall settings.
 
