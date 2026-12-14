@@ -17,43 +17,40 @@ type Service struct {
 
 const (
 	airPlayType = "_airplay._tcp"
-	raopType    = "_raop._tcp"
 )
 
-// Records constructs the experimental AirPlay and RAOP advertisements.
-func Records(name, id string, port uint16) ([]Service, error) {
+// Records constructs the experimental AirPlay advertisement.
+func Records(name, id, pi, psi string, port uint16) ([]Service, error) {
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
 	if !validDeviceID(id) {
 		return nil, fmt.Errorf("invalid device ID: expected 12 hexadecimal characters")
 	}
+	if !validPairingID(pi) {
+		return nil, fmt.Errorf("invalid pairing ID: expected a lowercase UUIDv4")
+	}
+	if !validPairingID(psi) {
+		return nil, fmt.Errorf("invalid system pairing ID: expected a lowercase UUIDv4")
+	}
+	if psi == pi {
+		return nil, fmt.Errorf("system pairing ID must differ from pairing ID")
+	}
 	if port == 0 {
 		return nil, fmt.Errorf("port must be nonzero")
-	}
-	const raopPrefixLen = 13 // 12-character ID and '@'
-	if len(id)+1+len(name) > 63 {
-		return nil, fmt.Errorf("name is too long for the RAOP instance (maximum %d bytes)", 63-raopPrefixLen)
 	}
 	// Bit 7 advertises mirroring for interoperability experiments. The fields
 	// are intentionally minimal pending validation with native macOS discovery.
 	id = strings.ToUpper(id)
 	airplayTXT := map[string]string{
 		"deviceid": colonDeviceID(id),
+		"pi":       pi,
+		"psi":      psi,
 		"features": "0x80,0x0",
 		"model":    "FreeAir1,1",
 		"srcvers":  "1.0",
 	}
-	raopTXT := map[string]string{
-		"txtvers": "1",
-		"ft":      "0x80",
-		"am":      "FreeAir1,1",
-		"vs":      "1.0",
-	}
-	return []Service{
-		{Instance: name, Type: airPlayType, Port: port, TXT: airplayTXT},
-		{Instance: id + "@" + name, Type: raopType, Port: port, TXT: raopTXT},
-	}, nil
+	return []Service{{Instance: name, Type: airPlayType, Port: port, TXT: airplayTXT}}, nil
 }
 
 func colonDeviceID(id string) string {

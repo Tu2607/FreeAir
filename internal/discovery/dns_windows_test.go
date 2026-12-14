@@ -55,17 +55,19 @@ func TestDNSCompletionCallback(t *testing.T) {
 }
 
 func TestDNSTarget(t *testing.T) {
-	records, err := Records("Receiver", "02AABBCCDDEE", 7000)
+	records, err := Records("Receiver", "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, record := range records {
-		if got := dnsTarget(record, "Computer"); got != "Computer.local" {
-			t.Errorf("%s target with a hostname = %q", record.Type, got)
-		}
-		if got := dnsTarget(record, " \t"); got != "freeair-02aabbccddee.local" {
-			t.Errorf("%s target without a hostname = %q", record.Type, got)
-		}
+	if len(records) != 1 {
+		t.Fatalf("Records returned %d records, want one", len(records))
+	}
+	record := records[0]
+	if got := dnsTarget(record, "Computer"); got != "Computer.local" {
+		t.Errorf("target with a hostname = %q", got)
+	}
+	if got := dnsTarget(record, " \t"); got != "freeair-02aabbccddee.local" {
+		t.Errorf("target without a hostname = %q", got)
 	}
 	if got := dnsTarget(Service{}, ""); got != "" {
 		t.Errorf("target without a hostname or device ID = %q", got)

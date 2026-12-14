@@ -11,10 +11,17 @@ import (
 
 type RegisterFunc func(context.Context, Adapter, Service) (func() error, error)
 
-// Run owns the listener and both registrations. No connection can start a session.
+// Run owns the listener and the AirPlay registration. No connection can start a session.
 func Run(parent context.Context, a Adapter, records []Service, adapters func() ([]Adapter, error), register RegisterFunc, ready func()) (err error) {
-	if len(records) != 2 || records[0].Port == 0 || records[0].Port != records[1].Port {
-		return errors.New("expected two services on one TCP port")
+	if len(records) != 1 || records[0].Type != airPlayType || records[0].Port == 0 {
+		return errors.New("expected one AirPlay service with a nonzero TCP port")
+	}
+	service := records[0]
+	if err := validateName(service.Instance); err != nil {
+		return err
+	}
+	if len(service.TXT) == 0 {
+		return errors.New("missing AirPlay TXT data")
 	}
 	check := func() error {
 		all, e := adapters()
@@ -33,22 +40,22 @@ func Run(parent context.Context, a Adapter, records []Service, adapters func() (
 	if err = check(); err != nil {
 		return err
 	}
-	addr := netip.AddrPortFrom(a.IP, records[0].Port)
+	addr := netip.AddrPortFrom(a.IP, service.Port)
 	listener, e := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(addr))
 	if e != nil {
 		return fmt.Errorf("bind %s (check --port and adapter): %w", addr, e)
 	}
-	return serve(parent, listener, a, records, check, register, ready)
+	return serve(parent, listener, a, service, check, register, ready)
 }
 
-func serve(parent context.Context, listener *net.TCPListener, a Adapter, records []Service, check func() error, register RegisterFunc, ready func()) (err error) {
+func serve(parent context.Context, listener *net.TCPListener, a Adapter, service Service, check func() error, register RegisterFunc, ready func()) (err error) {
 	ctx, stop := context.WithCancelCause(parent)
-	var cleanups []func() error
+	var withdraw func() error
 	defer func() {
 		stop(nil)
 		listener.Close()
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			err = errors.Join(err, cleanups[i]())
+		if withdraw != nil {
+			err = errors.Join(err, withdraw())
 		}
 	}()
 	go func() {
@@ -76,23 +83,20 @@ func serve(parent context.Context, listener *net.TCPListener, a Adapter, records
 			}
 		}
 	}()
-	for _, s := range records {
-		if ctx.Err() != nil {
-			break
-		}
+	if ctx.Err() == nil {
 		request, cancel := context.WithTimeout(ctx, 10*time.Second)
-		undo, e := register(request, a, s)
+		undo, e := register(request, a, service)
 		cancel()
 		if e != nil {
-			if ctx.Err() != nil {
-				if e != context.Canceled {
-					return errors.Join(context.Cause(ctx), fmt.Errorf("registration cleanup: %w", e))
-				}
-				break
+			if ctx.Err() == nil {
+				return fmt.Errorf("register %s: %w", service.Type, e)
 			}
-			return fmt.Errorf("register %s: %w", s.Type, e)
+			if e != context.Canceled {
+				return errors.Join(context.Cause(ctx), fmt.Errorf("registration cleanup: %w", e))
+			}
+		} else {
+			withdraw = undo
 		}
-		cleanups = append(cleanups, undo)
 	}
 	if ctx.Err() == nil {
 		if e := check(); e != nil {

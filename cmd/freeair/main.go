@@ -108,7 +108,15 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("device identity: %w", err)
 	}
-	records, err := discovery.Records(o.name, id, uint16(o.port))
+	pi, err := discovery.PairingID()
+	if err != nil {
+		return fmt.Errorf("pairing identity: %w", err)
+	}
+	psi, err := discovery.SystemPairingID()
+	if err != nil {
+		return fmt.Errorf("system pairing identity: %w", err)
+	}
+	records, err := discovery.Records(o.name, id, pi, psi, uint16(o.port))
 	if err != nil {
 		return err
 	}
@@ -120,7 +128,7 @@ func run() error {
 	}
 	return discovery.Run(ctx, a, records, discovery.Adapters, discovery.Register, func() {
 		if o.verbose {
-			fmt.Printf("Registered _airplay._tcp and _raop._tcp via Windows mDNS (UDP 5353) in %s\n", time.Since(start).Round(time.Millisecond))
+			fmt.Printf("Registered _airplay._tcp via Windows mDNS (UDP 5353) in %s\n", time.Since(start).Round(time.Millisecond))
 		}
 		fmt.Println("Advertised. Check Screen Mirroring on your Mac. Streaming is not available yet.\nPress Ctrl+C to stop.")
 	})

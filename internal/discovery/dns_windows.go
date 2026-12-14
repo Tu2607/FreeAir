@@ -118,12 +118,6 @@ func dnsTarget(s Service, host string) string {
 		return host + ".local"
 	}
 	id := strings.ReplaceAll(s.TXT["deviceid"], ":", "")
-	if s.Type == raopType {
-		prefix, _, found := strings.Cut(s.Instance, "@")
-		if found {
-			id = prefix
-		}
-	}
 	if !validDeviceID(id) {
 		return ""
 	}
@@ -134,7 +128,7 @@ func dnsInstance(s Service, host string, address [4]byte) (uintptr, error) {
 	if err := validateName(s.Instance); err != nil {
 		return 0, fmt.Errorf("DNS-SD instance name: %w", err)
 	}
-	if s.Type != airPlayType && s.Type != raopType {
+	if s.Type != airPlayType {
 		return 0, fmt.Errorf("unsupported DNS-SD service type %q", s.Type)
 	}
 	name, err := windows.UTF16PtrFromString(s.Instance + "." + s.Type + ".local")

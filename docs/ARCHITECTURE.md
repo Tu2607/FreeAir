@@ -1,6 +1,6 @@
 # Architecture
 
-FreeAir targets Windows x86_64 with Go. Step 001 implements a discovery-only CLI. The CLI selects one eligible adapter with Windows Network List Manager and IP Helper, then starts a close-only TCP listener. Portable code constructs service records and supervises registration, profile checks and shutdown. Windows DNS-SD handles publication. Native runtime acceptance is pending.
+FreeAir targets Windows x86_64 with Go. Step 001 implements a discovery-only CLI. The CLI selects one eligible adapter with Windows Network List Manager and IP Helper, then starts a close-only TCP listener. Portable code constructs one AirPlay record and supervises registration, profile checks and shutdown. Windows DNS-SD handles publication. Native runtime acceptance is pending.
 
 ## Proposed data flow
 

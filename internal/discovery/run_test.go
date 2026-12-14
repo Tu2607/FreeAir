@@ -28,7 +28,7 @@ func TestSelect(t *testing.T) {
 	}
 }
 func TestLifecycle(t *testing.T) {
-	for _, scenario := range []string{"interrupt", "partial", "changed", "watchdog", "cancel-error"} {
+	for _, scenario := range []string{"interrupt", "registration-error", "withdraw-error", "changed", "watchdog", "cancel-error"} {
 		t.Run(scenario, func(t *testing.T) {
 			listener, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			if e != nil {
@@ -38,9 +38,13 @@ func TestLifecycle(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
 			fail := errors.New("test failure")
-			var registered, removed int
+			var attempts, registered, removed int
 			ready := false
-			register := func(req context.Context, _ Adapter, _ Service) (func() error, error) {
+			register := func(req context.Context, _ Adapter, s Service) (func() error, error) {
+				attempts++
+				if s.Type != airPlayType {
+					t.Errorf("unexpected registration %q", s.Type)
+				}
 				if _, ok := req.Deadline(); !ok {
 					t.Error("unbounded registration")
 				}
@@ -48,11 +52,17 @@ func TestLifecycle(t *testing.T) {
 					cancel()
 					return nil, errors.Join(context.Canceled, fail)
 				}
-				if scenario == "partial" && registered == 1 {
+				if scenario == "registration-error" {
 					return nil, fail
 				}
 				registered++
-				return func() error { removed++; return nil }, nil
+				return func() error {
+					removed++
+					if scenario == "withdraw-error" {
+						return fail
+					}
+					return nil
+				}, nil
 			}
 			start := time.Now()
 			check := func() error {
@@ -61,10 +71,14 @@ func TestLifecycle(t *testing.T) {
 				}
 				return nil
 			}
-			e = serve(ctx, listener, Adapter{}, []Service{{}, {}}, check, register, func() {
+			e = serve(ctx, listener, Adapter{}, Service{Type: airPlayType}, check, register, func() {
 				ready = true
-				if registered != 2 {
+				if registered != 1 {
 					t.Error("early readiness")
+				}
+				if scenario == "withdraw-error" {
+					cancel()
+					return
 				}
 				if scenario != "interrupt" {
 					return
@@ -84,7 +98,7 @@ func TestLifecycle(t *testing.T) {
 					}
 				}
 			})
-			if registered != removed || ready != (scenario == "interrupt" || scenario == "watchdog") {
+			if attempts != 1 || registered != removed || ready != (scenario == "interrupt" || scenario == "watchdog" || scenario == "withdraw-error") {
 				t.Error(registered, removed, ready)
 			}
 			if scenario == "interrupt" && e != nil || scenario != "interrupt" && !errors.Is(e, fail) {
@@ -124,9 +138,23 @@ func TestPublicSelection(t *testing.T) {
 		} else {
 			changed.Profile = Public
 		}
-		err := Run(t.Context(), a, []Service{{Port: 7000}, {Port: 7000}}, func() ([]Adapter, error) { return []Adapter{changed}, nil }, nil, nil)
+		records, err := Records("Receiver", "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Run(t.Context(), a, records, func() ([]Adapter, error) { return []Adapter{changed}, nil }, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "selected network changed") {
 			t.Errorf("change from %s: %v", from, err)
+		}
+	}
+}
+
+func TestInvalidAdvertisementsFailBeforeNetworkAccess(t *testing.T) {
+	good := Service{Type: airPlayType, Instance: "Receiver", Port: 7000, TXT: map[string]string{"model": "FreeAir1,1"}}
+	for _, records := range [][]Service{nil, {good, good}, {{Type: "_other._tcp", Instance: good.Instance, Port: good.Port, TXT: good.TXT}}, {{Type: airPlayType, Instance: good.Instance, TXT: good.TXT}}, {{Type: airPlayType, Port: good.Port, TXT: good.TXT}}, {{Type: airPlayType, Port: good.Port, Instance: good.Instance}}} {
+		err := Run(t.Context(), Adapter{}, records, func() ([]Adapter, error) { t.Fatal("unexpected adapter lookup"); return nil, nil }, nil, nil)
+		if err == nil {
+			t.Fatalf("accepted invalid records: %v", records)
 		}
 	}
 }

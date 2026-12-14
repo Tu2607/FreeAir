@@ -10,7 +10,11 @@ import (
 	"strings"
 )
 
-const identityFile = "device-id"
+const (
+	identityFile      = "device-id"
+	pairingFile       = "pairing-id"
+	systemPairingFile = "system-pairing-id"
+)
 
 // DeviceID returns a persistent, synthetic per-user identifier. It never
 // reads a physical network adapter address.
@@ -23,63 +27,131 @@ func DeviceID() (string, error) {
 }
 
 func deviceID(configDir string) (string, error) {
+	return persistentIdentity(configDir, identityFile, "device ID", newDeviceID, validDeviceID)
+}
+
+// PairingID returns a persistent per-user AirPlay pairing identifier.
+func PairingID() (string, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("locate user configuration directory: %w", err)
+	}
+	return pairingID(configDir)
+}
+
+func pairingID(configDir string) (string, error) {
+	return persistentIdentity(configDir, pairingFile, "pairing ID", newPairingID, validPairingID)
+}
+
+// SystemPairingID returns a persistent, independent AirPlay system pairing identifier.
+func SystemPairingID() (string, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("locate user configuration directory: %w", err)
+	}
+	return systemPairingID(configDir)
+}
+
+func systemPairingID(configDir string) (string, error) {
+	return persistentIdentity(configDir, systemPairingFile, "system pairing ID", newPairingID, validPairingID)
+}
+
+func persistentIdentity(configDir, filename, label string, generate func() (string, error), validate func(string) bool) (string, error) {
 	dir := filepath.Join(configDir, "FreeAir")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", fmt.Errorf("create identity directory: %w", err)
 	}
-	path := filepath.Join(dir, identityFile)
-	if existing, err := readIdentity(path); err == nil {
+	path := filepath.Join(dir, filename)
+	read := func() (string, error) { return readStoredIdentity(path, label, validate) }
+	if existing, err := read(); err == nil {
 		return existing, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 
-	var mac [6]byte
-	if _, err := rand.Read(mac[:]); err != nil {
-		return "", fmt.Errorf("generate device ID: %w", err)
-	}
-	mac[0] = mac[0]&0xfe | 0x02 // locally administered, unicast
-	candidate := strings.ToUpper(hex.EncodeToString(mac[:]))
-	file, err := os.CreateTemp(dir, ".device-id-*")
+	candidate, err := generate()
 	if err != nil {
-		return "", fmt.Errorf("create temporary device ID: %w", err)
+		return "", fmt.Errorf("generate %s: %w", label, err)
+	}
+	file, err := os.CreateTemp(dir, "."+filename+"-*")
+	if err != nil {
+		return "", fmt.Errorf("create temporary %s: %w", label, err)
 	}
 	tempPath := file.Name()
 	defer os.Remove(tempPath)
 	if err := file.Chmod(0600); err != nil {
 		file.Close()
-		return "", fmt.Errorf("secure temporary device ID: %w", err)
+		return "", fmt.Errorf("secure temporary %s: %w", label, err)
 	}
 	if _, err := file.WriteString(candidate + "\n"); err != nil {
 		file.Close()
-		return "", fmt.Errorf("write device ID: %w", err)
+		return "", fmt.Errorf("write %s: %w", label, err)
 	}
 	if err := file.Sync(); err != nil {
 		file.Close()
-		return "", fmt.Errorf("sync device ID: %w", err)
+		return "", fmt.Errorf("sync %s: %w", label, err)
 	}
 	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("close device ID: %w", err)
+		return "", fmt.Errorf("close %s: %w", label, err)
 	}
 	// Linking publishes the complete file atomically without replacing another
 	// process's identity if two first launches race.
 	if err := os.Link(tempPath, path); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return readIdentity(path)
+			return read()
 		}
-		return "", fmt.Errorf("persist device ID: %w", err)
+		return "", fmt.Errorf("persist %s: %w", label, err)
 	}
 	return candidate, nil
 }
 
-func readIdentity(path string) (string, error) {
+func readStoredIdentity(path, label string, validate func(string) bool) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read device ID: %w", err)
+		return "", fmt.Errorf("read %s: %w", label, err)
 	}
-	id := strings.TrimSpace(string(data))
-	if !validDeviceID(id) {
-		return "", fmt.Errorf("stored device ID is invalid")
+	id := string(data)
+	if filepath.Base(path) == identityFile {
+		id = strings.ToUpper(strings.TrimSpace(id))
+	} else if line, ok := strings.CutSuffix(id, "\n"); ok {
+		id = strings.TrimSuffix(line, "\r")
 	}
-	return strings.ToUpper(id), nil
+	if !validate(id) {
+		return "", fmt.Errorf("stored %s is invalid", label)
+	}
+	return id, nil
+}
+
+func newDeviceID() (string, error) {
+	var mac [6]byte
+	if _, err := rand.Read(mac[:]); err != nil {
+		return "", err
+	}
+	mac[0] = mac[0]&0xfe | 0x02 // locally administered, unicast
+	return strings.ToUpper(hex.EncodeToString(mac[:])), nil
+}
+
+func newPairingID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+func validPairingID(id string) bool {
+	if len(id) != 36 || id[8] != '-' || id[13] != '-' || id[18] != '-' || id[23] != '-' || id[14] != '4' || (id[19] != '8' && id[19] != '9' && id[19] != 'a' && id[19] != 'b') {
+		return false
+	}
+	for i, c := range id {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }

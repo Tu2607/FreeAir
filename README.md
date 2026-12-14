@@ -1,6 +1,6 @@
 # FreeAir
 
-A Windows x64 AirPlay receiver in development. This build tests discovery only. It advertises the PC name and closes incoming connections immediately. Selecting it cannot start mirroring yet.
+A Windows x64 AirPlay receiver in development. This build tests [AirPlay-only discovery](docs/specs/001b-airplay-only.md) with RAOP disabled. It advertises the PC name and closes incoming connections immediately. Selecting it cannot start mirroring yet.
 
 ## Try discovery
 
