@@ -46,7 +46,7 @@ func Records(name, id, pi, psi string, port uint16) ([]Service, error) {
 		"deviceid": colonDeviceID(id),
 		"pi":       pi,
 		"psi":      psi,
-		"features": "0x80,0x0",
+		"features": airPlayFeatures,
 		"model":    "FreeAir1,1",
 		"srcvers":  "1.0",
 	}

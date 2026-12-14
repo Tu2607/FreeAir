@@ -116,7 +116,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("system pairing identity: %w", err)
 	}
-	records, err := discovery.Records(o.name, id, pi, psi, uint16(o.port))
+	records, err := buildRecords(o.name, id, pi, psi, uint16(o.port))
 	if err != nil {
 		return err
 	}

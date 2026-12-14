@@ -1,6 +1,6 @@
 # FreeAir
 
-A Windows x64 AirPlay receiver in development. This build tests [AirPlay-only discovery](docs/specs/001b-airplay-only.md) with RAOP disabled. It advertises the PC name and closes incoming connections immediately. Selecting it cannot start mirroring yet.
+A Windows x64 AirPlay receiver in development. The [001F discovery baseline](docs/TESTING.md#frozen-discovery-baseline--001f) appeared in macOS Screen Mirroring on the test LAN. It advertises 13 AirPlay TXT fields with RAOP disabled. It advertises the PC name and closes incoming connections immediately. Selecting it cannot start mirroring yet.
 
 ## Try discovery
 
@@ -31,10 +31,10 @@ Use `--help` for all options. No installation or automatic firewall edits. See [
 
 ## Build from source
 
-From the repository root on macOS with Go 1.26.6, run
+Build the frozen discovery profile from the repository root on macOS with Go 1.26.6. Keep the tag because an untagged build still uses the earlier six-field record.
 
 ```sh
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o dist/FreeAir.exe ./cmd/freeair
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags freeair_001f -o dist/FreeAir.exe ./cmd/freeair
 ```
 
 Copy just `dist/FreeAir.exe` to the PC. See the [roadmap](docs/ROADMAP.md) for subsequent milestones.

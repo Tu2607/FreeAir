@@ -102,3 +102,145 @@ The [001C experiment](specs/001c-system-pairing-id.md) uses the 001B candidate a
 | Control 2 | Absent | Missing pairing ID at 18:34:47.567 | No | No | No |
 
 The Mac logged withdrawal at 18:31:11.417 and 18:34:16.079. All runs resolved AirPlay on TCP 7000 without a matching RAOP service. Adding `psi` changed the cache classification reversibly. The operator confirmed that FreeAir was absent from Screen Mirroring in all three runs. No endpoint or preselection event attributable to FreeAir was observed in the sampled logs.
+
+## Step 001D · Feature bit 47
+
+The [diagnostic build](specs/001d-feature-bit-47.md) changes only the AirPlay `features` value. Use the verified **001C candidate** as both controls. The older 001C control lacks `psi`.
+
+From the repository root on macOS, package the experiment with Go 1.26.6. Stop if any check fails. The archived 001C build is required.
+
+```sh
+(
+  set -e
+  (cd dist/001c && shasum -a 256 -c SHA256SUMS)
+  mkdir -p dist/001d/control dist/001d/candidate
+  cp dist/001c/candidate/FreeAir.exe dist/001d/control/
+  export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
+  go build -trimpath -tags freeair_001d -o dist/001d/candidate/FreeAir.exe ./cmd/freeair
+  go test -c -trimpath -tags freeair_001d -o dist/001d/candidate/discovery.test.exe ./internal/discovery
+  cd dist/001d
+  shasum -a 256 control/FreeAir.exe candidate/FreeAir.exe candidate/discovery.test.exe > SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+)
+```
+
+1. On Windows, verify each transferred binary with `Get-FileHash -Algorithm SHA256` against the Mac manifest. Run the candidate's `.\discovery.test.exe -test.v` before starting the trial.
+2. Use a trusted LAN. Run control, candidate, control with the same Windows user, launch path, identity files, name, adapter, TCP 7000, firewall rules and Mac build. Check the deployed hash before each launch. Keep the existing Public profile opt-in if applicable.
+3. Start the [001B log stream](#step-001b--airplay-only-experiment) and [Bonjour browsers](research/002-airplay-service-discovery.md) before launch. Resolve each new AirPlay advertisement. Verify no matching RAOP service and compare all six TXT fields locally. Only `features` should change, from `0x80,0x0` to `0x80,0x8000` and back.
+4. Keep Screen Mirroring closed for 15 seconds after arrival, then open it for 15 seconds without selecting a receiver. Record visibility. Stop with Ctrl+C, confirm Bonjour removal and check that `Get-NetTCPConnection -State Listen -LocalPort 7000` no longer shows the receiver before switching builds.
+5. Record arrival and withdrawal times, cache classification, parser errors or missing keys, endpoint creation, observed preselection TCP contact and menu visibility separately. Keep raw logs local and redact identifiers. Repeat any run with an unverified record or withdrawal. A consistent difference from both controls supports an effect on that signal alone. Missing log events are inconclusive.
+
+### Results · 2026-12-13
+
+Mac local times. The operator confirmed absence from Screen Mirroring in all three runs.
+
+| Run | TXT arrival | Features | Cache token | Cache classification | Bonjour withdrawal |
+| --- | --- | --- | --- | --- | --- |
+| Control 1 | 20:02:42 | `0x80,0x0` | `gA` | Non-cacheable | 20:10:54 |
+| Candidate | 20:15:41 | `0x80,0x8000` | `gAAAAACA` | Non-cacheable | 20:28:17 |
+| Control 2 | 20:38:02 | `0x80,0x0` | `gA` | Non-cacheable | Still running at observation |
+
+All three resolved on TCP 7000 with identical remaining TXT fields and no matching RAOP service. Bit 47 changed the logged feature vector reversibly. It was insufficient on this baseline to change cache classification or make FreeAir visible. No sampled logs established a FreeAir-specific TXT error, endpoint creation or preselection request. The same generic transport metrics errors appeared in each run without a FreeAir attribution.
+
+Windows native test results, deployed hashes and local listener closure were not independently confirmed. Detailed discovery began at different intervals after arrival, so timing was not controlled.
+
+## Step 001E · Full AirPlay TXT record
+
+The [approved 001E experiment](specs/001e-full-record.md) compares the verified 001C control with its six TXT keys against the candidate with the full 20-key profile. The control is archived as `dist/001d/control/FreeAir.exe`. The 001E build uses `freeair_001e`, mutually exclusive with `freeair_001d`. Normal and 001D records must remain unchanged. The values and identity rules are specified in 001E.
+
+From the repository root on macOS, package the experiment with Go 1.26.6. Stop if any check fails. This requires the archived control. `-trimpath` matches the established 001D packaging procedure.
+
+```sh
+(
+  set -e
+  (cd dist/001d && shasum -a 256 -c SHA256SUMS)
+  mkdir -p dist/001e/control dist/001e/candidate
+  cp dist/001d/control/FreeAir.exe dist/001e/control/
+  export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
+  go build -trimpath ./...
+  go build -trimpath -tags freeair_001d ./...
+  go build -trimpath -tags freeair_001e -o dist/001e/candidate/FreeAir.exe ./cmd/freeair
+  go test -c -trimpath -tags freeair_001e -o dist/001e/candidate/discovery.test.exe ./internal/discovery
+  cd dist/001e
+  shasum -a 256 control/FreeAir.exe candidate/FreeAir.exe candidate/discovery.test.exe > SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+)
+```
+
+The normal and 001D commands above are compile checks. Confirm through tests that normal emits its exact baseline record, 001D emits its established record, and 001E emits the specified 20-key map. Verify `fex` against both feature words, persistent `gid` and `pk` behavior, malformed identity rejection and identifier collision handling. Run vet and portable race tests as required by the approved spec, then run the candidate's native test executable with `-test.v` on Windows. Check transferred SHA-256 values before launch.
+
+After verifying prior service withdrawal, run the candidate once on a trusted LAN. Keep the same Windows account, executable path, identity files, name, adapter, port, firewall policy and Mac build as the control. Start the [001B log stream](#step-001b--airplay-only-experiment) and Bonjour browsers. Resolve the fresh advertisement, verify all 20 TXT values and absence of RAOP, and observe Screen Mirroring closed for 15 seconds after arrival, then open for 15 seconds without selecting the receiver. Confirm Bonjour withdrawal and listener closure after Ctrl+C. Record arrival and withdrawal, cache classification, parser errors, endpoint creation, attributable preselection TCP contact and menu visibility separately. Redact identifiers and keep raw logs local. Treat missing events as inconclusive. Repeat the control and candidate only if there is a meaningful signal or uncertainty. Menu eligibility requires actual Screen Mirroring visibility.
+
+### Initial 001E observation · 2026-12-13
+
+The Mac logged prior PTR removal at 21:34:43, fresh PTR and TXT arrival at 21:36:30 and an immediate change from the earlier non-cacheable classification to **unpaired**. Detailed discovery ran from 21:36:44 to 21:36:51. At 21:38:53 the Mac resolved all 20 expected fields on TCP 7000 with no matching RAOP service. The sampled connection at 21:38:04 targeted a different host. No sampled endpoint creation, parser failure or preselection connection was attributable to FreeAir.
+
+The tester confirmed that **FreeAir was absent from Screen Mirroring**. The [visible TV in research 005](research/005-post-001a-diagnostics.md) also logged unpaired, but macOS created an AirPlay endpoint for it. The cache change alone does not establish menu eligibility. Deployed hashes, Windows native tests and final shutdown remain unverified. Confirm the classification against the six-key control and repeat 001E before trimming.
+
+## Step 001F · 13-key AirPlay TXT record
+
+The [approved 001F experiment](specs/001f-13-key-record.md) removes seven fields from the 001E candidate while preserving the other 13 exact keys and values. The diagnostic tag `freeair_001f` is mutually exclusive with `freeair_001d` and `freeair_001e`. Normal, 001D and 001E records must remain unchanged.
+
+Package from the repository root on macOS with Go 1.26.6. Stop if any check fails. This requires the archived 001E candidate and checksum manifest.
+
+```sh
+(
+  set -e
+  (cd dist/001e && shasum -a 256 -c SHA256SUMS)
+  mkdir -p dist/001f/control dist/001f/candidate
+  cp dist/001e/candidate/FreeAir.exe dist/001f/control/
+  export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
+  go build -trimpath ./...
+  go build -trimpath -tags freeair_001d ./...
+  go build -trimpath -tags freeair_001e ./...
+  go build -trimpath -tags freeair_001f -o dist/001f/candidate/FreeAir.exe ./cmd/freeair
+  go test -c -trimpath -tags freeair_001f -o dist/001f/candidate/discovery.test.exe ./internal/discovery
+  cd dist/001f
+  shasum -a 256 control/FreeAir.exe candidate/FreeAir.exe candidate/discovery.test.exe > SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+)
+```
+
+Verify the exact 13-key map, its seven-key difference from 001E, identity validation and rejection of combined diagnostic tags. Run vet and portable race tests. Verify transferred hashes and run the candidate native discovery test executable with `-test.v` on Windows before any live trial.
+
+### Live gate
+
+Complete the pending 001E comparison before launching 001F. On a trusted LAN, use the same Windows account, identity files, launch path, adapter, port, firewall policy and Mac build. Run the archived six-key 001E control, then repeat the 20-key 001E candidate. Confirm fresh TXT and service withdrawal between runs, including listener closure. Proceed to 001F only if the 001E candidate reproduces the unpaired classification and the control does not. Bring any other outcome back for review.
+
+Run 001F with the same setup and the [15-second closed and 15-second open menu timing](#step-001e--full-airplay-txt-record). Resolve all 13 expected keys and verify there is no RAOP service. Observe Screen Mirroring without selecting the receiver. Record classification, parser errors, endpoint creation, attributable preselection contact, menu visibility, withdrawal and listener closure separately. Keep raw logs and identifiers local. Compare with the confirmed 001E run. If unpaired classification persists, the removed fields were dispensable together for that signal under these conditions. If it changes, repeat the comparison before attributing the difference to the group. This trial cannot identify an individual field. Menu eligibility requires actual Screen Mirroring visibility.
+
+### Initial 001F observation · 2026-12-13
+
+**The tester saw FreeAir in the native macOS Screen Mirroring menu.** At the tester's direction, this trial used the recorded 001E observation and skipped the planned six-key control and 001E repeat.
+
+At 22:31:34.902 PST the Mac logged fresh AirPlay PTR and TXT arrival. It classified the receiver as unpaired at 22:31:34.903 and created both `APEndpoint-AP` and `APEndpoint-RC` at 22:31:34.906. At 22:32:06 a Bonjour lookup resolved exactly the 13 retained 001E values on TCP 7000. No matching RAOP service appeared. The sampled logs showed no attributable preselection TCP connection.
+
+This establishes initial discovery success on this setup. Both 001E and 001F logged unpaired. The trial does not identify a causal field or establish repeatability. Deployed hashes, native Windows tests, withdrawal and listener closure remain unverified. Pairing and streaming are outside this trial.
+
+At 22:39:55, about 8 minutes 20 seconds after arrival, a second Mac lookup found one matching AirPlay instance with all 13 keys on TCP 7000 and no matching RAOP service. The Mac logged `TransportTypeForMetrics` errors for both endpoints despite successful visibility. Ten shuffled runs of the portable 001F suite passed with the race detector. The follow-up trials are recorded below.
+
+At 22:41:43.319 PST the Mac logged Bonjour PTR removal. One millisecond later it removed both the AP and RC endpoints and cleared their state. A six-second follow-up browse found other services but no matching receiver, and the AirPlay lookup returned no result. This confirms Mac-side withdrawal. The interval from Ctrl+C to withdrawal, menu disappearance and Windows listener closure were not independently measured.
+
+On the first 001F restart, the Mac logged fresh PTR arrival at 22:43:27.746 PST, TXT arrival and unpaired classification at 22:43:27.747, and creation of both AP and RC endpoints at 22:43:27.748. At 22:43:50 a five-second browse found one matching AirPlay instance and no matching RAOP service. TCP port 7000 and all 13 TXT values, including the five persistent identifiers, matched the first run. The tester confirmed menu visibility on restart.
+
+On the second shutdown the tester reported that the menu entry lingered. The Mac logged PTR removal at 22:47:15.820 and removal of both endpoints at 22:47:15.821. Detailed discovery started at 22:47:17 and 22:47:34 without a logged return of the receiver. A five-second Bonjour check at 22:48:19 found other AirPlay services but no matching advertisement or successful lookup. Menu disappearance time and cause remain unknown.
+
+The tester confirmed the entry persisted after closing and reopening Control Center. Four detailed discovery cycles completed after withdrawal, the last ending at 22:49:46, with no logged return of the receiver. A further Bonjour browse at 22:49:55 found no matching AirPlay or RAOP instance. Treat menu presence alone as insufficient evidence of a fresh launch.
+
+### 001F custom name · 2026-12-13
+
+With the same identities and all 13 TXT values unchanged, Bonjour reported the custom service name at 22:51:49.561 PST. Both endpoints were created under that name at 22:51:49.562. The first detailed discovery interval ran from 22:51:56 to 22:52:10. At 22:52:33 the custom instance resolved to the original host on TCP 7000 and the old instance did not resolve. At 22:52:39.368 Control Center logged creation of the renamed mirroring display, 49.807 seconds after Bonjour arrival. The tester confirmed the displayed name switched after an initial delay. This interval measures two log events, not a fixed refresh period or the exact time of the visible change.
+
+### 001F selection attempt · 2026-12-13
+
+The tester selected the renamed receiver and reported a connection failure. At 22:55:44.956 PST the Mac activated the endpoint for screen use. It tried IPv6 first and connected over IPv4 to TCP 7000 at 22:55:45.145. The sender logged `PairVerify client M1` and `CombinedGetInfoWithPairing: yes` at 22:55:45.152. Its HTTP client reported writing 283 header bytes and 40 body bytes, then `kConnectionErr` (-6753) at 22:55:45.153. This is consistent with the close-only listener. The logs did not establish the request method or path, a separate pair-setup exchange or successful pairing. The advertisement still resolved at 22:56:13. The tester confirmed that the receiver remained selectable in Screen Mirroring after the failure.
+
+### Frozen discovery baseline · 001F
+
+On 2026-12-13 the tester accepted the [13-key 001F profile](specs/001f-13-key-record.md) as the reference for future discovery comparisons. Preserve its TXT values, identity behavior and AirPlay-only registration when comparing later session work. Verify a fresh Bonjour arrival and endpoint creation alongside menu visibility because the menu can retain withdrawn receivers.
+
+The archived Windows AMD64 candidate at `dist/001f/candidate/FreeAir.exe` has SHA-256 `fd0d74c89714dca5602c42fad315b84b554010b4081d15d3944afc04d1494b64`. A local Go 1.26.6 rebuild with `-trimpath -tags freeair_001f` matched it byte for byte before freezing. Go may embed different VCS metadata on later builds. The Windows deployment hash, native test results and local listener closure remain unverified. No single removed field has been established as causal. The discovery public key has no retained private key and cannot authenticate a session.
+
+## Subsequent discovery experiments
+
+Use the last verified record as the baseline and run each new candidate once by default. Verify withdrawal between builds, resolve fresh TXT and record the Mac logs and menu result. Repeat a control when a signal changes, the baseline is uncertain or observations conflict. If several fields change together, isolate the contributing fields before assigning a cause.

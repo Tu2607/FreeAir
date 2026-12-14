@@ -16,7 +16,7 @@ func TestRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Service{{Instance: "Living Room", Type: "_airplay._tcp", Port: 7000, TXT: map[string]string{
-		"deviceid": "A1:B2:C3:D4:E5:F6", "features": "0x80,0x0", "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID, "psi": testSystemPairingID,
+		"deviceid": "A1:B2:C3:D4:E5:F6", "features": expectedAirPlayFeatures, "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID, "psi": testSystemPairingID,
 	}}}
 	if !reflect.DeepEqual(services, want) {
 		t.Fatalf("unexpected service records: %#v", services)
@@ -49,10 +49,10 @@ func TestRecordsSystemPairingID(t *testing.T) {
 		}
 		delete(services[0].TXT, "psi")
 		baseline := []Service{{Instance: "Receiver", Type: "_airplay._tcp", Port: 7000, TXT: map[string]string{
-			"deviceid": "02:AA:BB:CC:DD:EE", "features": "0x80,0x0", "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID,
+			"deviceid": "02:AA:BB:CC:DD:EE", "features": expectedAirPlayFeatures, "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID,
 		}}}
 		if !reflect.DeepEqual(services, baseline) {
-			t.Fatal("removing psi must restore the exact 001B record")
+			t.Fatal("changing psi must preserve all other AirPlay fields")
 		}
 	}
 }

@@ -1,6 +1,6 @@
 # Architecture
 
-FreeAir targets Windows x86_64 with Go. Step 001 implements a discovery-only CLI. The CLI selects one eligible adapter with Windows Network List Manager and IP Helper, then starts a close-only TCP listener. Portable code constructs one AirPlay record and supervises registration, profile checks and shutdown. Windows DNS-SD handles publication. Native runtime acceptance is pending.
+FreeAir targets Windows x86_64 with Go. Step 001 implements a discovery-only CLI. The CLI selects one eligible adapter with Windows Network List Manager and IP Helper, then starts a close-only TCP listener. Portable code constructs one AirPlay record and supervises registration, profile checks and shutdown. Windows DNS-SD handles publication. The [001F discovery baseline](TESTING.md#frozen-discovery-baseline--001f) reached the native Mac Screen Mirroring menu. Windows native test results remain unverified.
 
 ## Proposed data flow
 

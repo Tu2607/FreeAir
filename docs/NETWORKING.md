@@ -21,6 +21,12 @@ The [001A experiment](specs/001a-receiver-eligibility.md) adds a random lowercas
 
 [Step 001C](specs/001c-system-pairing-id.md) adds `psi`, a separate public UUIDv4 stored in `%APPDATA%\FreeAir\system-pairing-id`. It stays stable across launches and can link observations of this receiver. A missing file is created automatically. An invalid value or one equal to `pi` stops startup before the listener opens. Neither identifier authenticates a sender.
 
+[Step 001D](specs/001d-feature-bit-47.md) uses the diagnostic Go build tag `freeair_001d` to advertise `features=0x80,0x8000` for a controlled trial on a trusted LAN. Bit 47 has uncertain meaning and may prompt peers to connect. Normal builds keep `0x80,0x0`. Both builds close incoming connections immediately and use the same ports and profile checks. See the [trial procedure](TESTING.md#step-001d--feature-bit-47).
+
+[Step 001E](specs/001e-full-record.md) uses the mutually exclusive diagnostic build tag `freeair_001e` to publish the full 20-key AirPlay TXT profile. It adds persistent public `gid` and `pk` values; these can correlate launches and do not authenticate senders. The complete record is 414 bytes. The trial uses the existing selected adapter, profile checks, Windows mDNS registration on UDP 5353 and close-only inbound IPv4 TCP listener, normally on port 7000. The candidate closes accepted sockets without reading or writing. Normal and 001D records remain unchanged. See the [trial procedure](TESTING.md#step-001e--full-airplay-txt-record).
+
+[Step 001F](specs/001f-13-key-record.md) uses the diagnostic tag `freeair_001f`, mutually exclusive with 001D and 001E. It removes `act`, `at`, `igl`, `fex`, `fv`, `manufacturer` and `serialNumber` from the 001E TXT profile. The resulting 13-key payload is 327 bytes. Persistent public `deviceid`, `pi`, `psi`, `gid` and `pk` remain visible. Network listeners and profile controls stay the same. See the [gated trial procedure](TESTING.md#step-001f--13-key-airplay-txt-record).
+
 ## Firewall
 
 Start with existing policy. Verify both devices share a multicast-capable LAN without guest isolation. FreeAir never changes firewall settings, opens router ports or requests elevation. The CLI does not enforce a remote subnet filter on its close-only listener.
