@@ -15,15 +15,14 @@ type Service struct {
 	TXT      map[string]string
 }
 
-const (
-	airPlayType = "_airplay._tcp"
-)
+const airPlayType = "_airplay._tcp"
 
-// Records constructs the experimental AirPlay advertisement.
-func Records(name, id, pi, psi string, port uint16) ([]Service, error) {
+// Records constructs the AirPlay discovery advertisement.
+func Records(name string, identity Identity, port uint16) ([]Service, error) {
 	if err := validateName(name); err != nil {
 		return nil, err
 	}
+	id, pi, psi := identity.DeviceID, identity.PairingID, identity.SystemPairingID
 	if !validDeviceID(id) {
 		return nil, fmt.Errorf("invalid device ID: expected 12 hexadecimal characters")
 	}
@@ -39,16 +38,26 @@ func Records(name, id, pi, psi string, port uint16) ([]Service, error) {
 	if port == 0 {
 		return nil, fmt.Errorf("port must be nonzero")
 	}
-	// Bit 7 advertises mirroring for interoperability experiments. The fields
-	// are intentionally minimal pending validation with native macOS discovery.
-	id = strings.ToUpper(id)
+	if !validPairingID(identity.GroupID) || identity.GroupID == pi || identity.GroupID == psi {
+		return nil, fmt.Errorf("invalid or colliding group ID")
+	}
+	if !validDiscoveryPublicKey(identity.PublicKey) {
+		return nil, fmt.Errorf("invalid discovery public key")
+	}
 	airplayTXT := map[string]string{
-		"deviceid": colonDeviceID(id),
-		"pi":       pi,
-		"psi":      psi,
-		"features": airPlayFeatures,
-		"model":    "FreeAir1,1",
-		"srcvers":  "1.0",
+		"deviceid":  colonDeviceID(strings.ToUpper(id)),
+		"pi":        pi,
+		"psi":       psi,
+		"gid":       identity.GroupID,
+		"pk":        identity.PublicKey,
+		"model":     "FreeAir1,1",
+		"features":  "0x7F8AD0,0x38BCB46",
+		"flags":     "0x244",
+		"srcvers":   "377.25.06",
+		"protovers": "1.1",
+		"acl":       "0",
+		"gcgl":      "0",
+		"rsf":       "0x3",
 	}
 	return []Service{{Instance: name, Type: airPlayType, Port: port, TXT: airplayTXT}}, nil
 }

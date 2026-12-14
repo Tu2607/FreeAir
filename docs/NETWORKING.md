@@ -11,21 +11,21 @@ No media ports, pairing or remote control. Discovery is visible without authenti
 
 ## What peers see
 
-- `_airplay._tcp.local` uses the PC name or `--name`. TXT contains `deviceid` (colon-separated synthetic ID), `features=0x80,0x0`, `model=FreeAir1,1`, `srcvers=1.0`, `pi` and `psi`.
-- [Step 001B](specs/001b-airplay-only.md) omits RAOP. Audio clients that rely on `_raop._tcp` cannot discover this build.
-- Bit 7 is an experimental mirroring discovery signal. macOS resolved the baseline records but reported a missing pairing ID. No streaming capability is implemented.
-- The name must fit 63 UTF-8 bytes in one DNS label. Interior spaces are allowed. Avoid dots, backslashes, control characters and surrounding whitespace.
-- The per-user ID persists in `%APPDATA%\FreeAir\device-id`. Creation uses a hard link, requiring a compatible filesystem such as NTFS. It is public metadata. A custom name does not hide the PC's DNS hostname or address.
+The receiver advertises one `_airplay._tcp.local` service using the PC name or `--name`. Use 1–63 UTF-8 bytes without dots, backslashes, control characters or surrounding whitespace. A custom name leaves the PC hostname and address visible. No RAOP service is published.
 
-The [001A experiment](specs/001a-receiver-eligibility.md) adds a random lowercase UUIDv4 in the AirPlay TXT record only. It persists independently in `%APPDATA%\FreeAir\pairing-id`. This public identifier lets observers correlate launches and grants no trust. A malformed file or storage failure stops startup before binding. The app never repairs a damaged identity automatically.
+The default build uses the [frozen 13-field profile](TESTING.md#frozen-discovery-baseline--001f). Its 327-byte TXT record includes `model=FreeAir1,1`, `features=0x7F8AD0,0x38BCB46`, `flags=0x244`, `srcvers=377.25.06`, `protovers=1.1`, `acl=0`, `gcgl=0` and `rsf=0x3`. These discovery values can prompt connection attempts. Streaming is unavailable.
 
-[Step 001C](specs/001c-system-pairing-id.md) adds `psi`, a separate public UUIDv4 stored in `%APPDATA%\FreeAir\system-pairing-id`. It stays stable across launches and can link observations of this receiver. A missing file is created automatically. An invalid value or one equal to `pi` stops startup before the listener opens. Neither identifier authenticates a sender.
+Five public fields persist under `%APPDATA%\FreeAir` and allow peers to correlate launches.
 
-[Step 001D](specs/001d-feature-bit-47.md) uses the diagnostic Go build tag `freeair_001d` to advertise `features=0x80,0x8000` for a controlled trial on a trusted LAN. Bit 47 has uncertain meaning and may prompt peers to connect. Normal builds keep `0x80,0x0`. Both builds close incoming connections immediately and use the same ports and profile checks. See the [trial procedure](TESTING.md#step-001d--feature-bit-47).
+| Field | File | Contents |
+| --- | --- | --- |
+| `deviceid` | `device-id` | Synthetic ID advertised as colon-separated hex |
+| `pi` | `pairing-id` | UUIDv4 |
+| `psi` | `system-pairing-id` | UUIDv4 |
+| `gid` | `group-id` | UUIDv4 |
+| `pk` | `discovery-public-key` | Ed25519 public key in lowercase hex |
 
-[Step 001E](specs/001e-full-record.md) uses the mutually exclusive diagnostic build tag `freeair_001e` to publish the full 20-key AirPlay TXT profile. It adds persistent public `gid` and `pk` values; these can correlate launches and do not authenticate senders. The complete record is 414 bytes. The trial uses the existing selected adapter, profile checks, Windows mDNS registration on UDP 5353 and close-only inbound IPv4 TCP listener, normally on port 7000. The candidate closes accepted sockets without reading or writing. Normal and 001D records remain unchanged. See the [trial procedure](TESTING.md#step-001e--full-airplay-txt-record).
-
-[Step 001F](specs/001f-13-key-record.md) uses the diagnostic tag `freeair_001f`, mutually exclusive with 001D and 001E. It removes `act`, `at`, `igl`, `fex`, `fv`, `manufacturer` and `serialNumber` from the 001E TXT profile. The resulting 13-key payload is 327 bytes. Persistent public `deviceid`, `pi`, `psi`, `gid` and `pk` remain visible. Network listeners and profile controls stay the same. See the [gated trial procedure](TESTING.md#step-001f--13-key-airplay-txt-record).
+Missing files are created using hard links on a compatible filesystem such as NTFS. Storage errors, malformed identifiers and duplicate UUIDs stop startup before binding. The receiver retains no private key for this advertisement. None of these fields authenticates a sender.
 
 ## Firewall
 

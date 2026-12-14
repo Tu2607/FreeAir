@@ -297,3 +297,37 @@ func TestSystemPairingIDReportsStorageErrors(t *testing.T) {
 		t.Fatalf("existing file changed: %q", got)
 	}
 }
+
+func TestIdentityRejectsMalformedStoredValues(t *testing.T) {
+	for _, tc := range []struct{ file, value string }{
+		{groupIDFile, "not-a-uuid\n"},
+		{discoveryPublicKeyFile, "not-a-public-key\n"},
+	} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "FreeAir")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadIdentity(root); err == nil {
+			t.Errorf("accepted malformed stored %s", tc.file)
+		}
+	}
+}
+
+func TestIdentityPersistenceAndValidation(t *testing.T) {
+	root := t.TempDir()
+	first, err := loadIdentity(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := loadIdentity(root)
+	if err != nil || first != second {
+		t.Fatalf("identity did not persist: %#v %#v %v", first, second, err)
+	}
+	if !validDiscoveryPublicKey(first.PublicKey) {
+		t.Fatal("generated public key invalid")
+	}
+}

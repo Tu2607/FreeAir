@@ -138,7 +138,7 @@ func TestPublicSelection(t *testing.T) {
 		} else {
 			changed.Profile = Public
 		}
-		records, err := Records("Receiver", "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000)
+		records, err := Records("Receiver", testIdentity(), 7000)
 		if err != nil {
 			t.Fatal(err)
 		}

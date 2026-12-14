@@ -55,7 +55,7 @@ func TestDNSCompletionCallback(t *testing.T) {
 }
 
 func TestDNSTarget(t *testing.T) {
-	records, err := Records("Receiver", "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000)
+	records, err := Records("Receiver", testIdentity(), 7000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,4 +72,16 @@ func TestDNSTarget(t *testing.T) {
 	if got := dnsTarget(Service{}, ""); got != "" {
 		t.Errorf("target without a hostname or device ID = %q", got)
 	}
+}
+
+func TestDNSInstance(t *testing.T) {
+	services, err := Records("Receiver", testIdentity(), 7000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := dnsInstance(services[0], "freeair.local", [4]byte{192, 168, 1, 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dnsFree(instance)
 }

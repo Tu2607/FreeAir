@@ -9,6 +9,7 @@
 | 001D | [Feature bit 47](001d-feature-bit-47.md) | Approved |
 | 001E | [Full AirPlay TXT record](001e-full-record.md) | Approved |
 | 001F | [13-key AirPlay TXT record](001f-13-key-record.md) | Approved, frozen discovery baseline |
+| Maintenance | [Discovery consolidation](discovery-consolidation.md) | Approved |
 
 Use sequential names such as `001-discovery.md`. Present the draft and path for approval before saving the agreed specification and starting implementation.
 

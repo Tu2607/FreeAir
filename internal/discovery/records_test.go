@@ -10,64 +10,79 @@ const testPairingID = "e9376070-832c-4c66-8c46-21d6bc581fc7"
 
 const testSystemPairingID = "a8dd965c-482d-4f61-8243-de247b421c50"
 
+func testIdentity() Identity {
+	return Identity{
+		DeviceID: "02AABBCCDDEE", PairingID: testPairingID, SystemPairingID: testSystemPairingID,
+		GroupID:   "3138c59b-9446-4860-a219-fbfba8df13d4",
+		PublicKey: strings.Repeat("0123456789abcdef", 4),
+	}
+}
+
 func TestRecords(t *testing.T) {
-	services, err := Records("Living Room", "a1b2c3d4e5f6", testPairingID, testSystemPairingID, 7000)
+	identity := testIdentity()
+	identity.DeviceID = "a1b2c3d4e5f6"
+	services, err := Records("Living Room", identity, 7000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Service{{Instance: "Living Room", Type: "_airplay._tcp", Port: 7000, TXT: map[string]string{
-		"deviceid": "A1:B2:C3:D4:E5:F6", "features": expectedAirPlayFeatures, "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID, "psi": testSystemPairingID,
+		"deviceid": "A1:B2:C3:D4:E5:F6", "pi": testPairingID, "psi": testSystemPairingID,
+		"model": "FreeAir1,1", "features": "0x7F8AD0,0x38BCB46", "flags": "0x244",
+		"srcvers": "377.25.06", "protovers": "1.1", "acl": "0", "gcgl": "0", "rsf": "0x3",
+		"gid": identity.GroupID, "pk": identity.PublicKey,
 	}}}
 	if !reflect.DeepEqual(services, want) {
-		t.Fatalf("unexpected service records: %#v", services)
+		t.Fatalf("unexpected records: %#v", services)
 	}
-	const other = "872479cf-17d2-450e-b88e-6427806a0229"
-	changed, err := Records("Living Room", "a1b2c3d4e5f6", other, testSystemPairingID, 7000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want[0].TXT["pi"] = other
-	if !reflect.DeepEqual(changed, want) {
-		t.Fatal("changing the pairing ID must only change AirPlay pi")
-	}
-}
-
-func TestRecordsSystemPairingID(t *testing.T) {
-	for _, psi := range []string{"", "invalid", strings.ToUpper(testSystemPairingID), testPairingID} {
-		if _, err := Records("Receiver", "02AABBCCDDEE", testPairingID, psi, 7000); err == nil {
-			t.Errorf("accepted invalid or duplicate system pairing ID %q", psi)
+	for _, key := range []string{"pi", "psi"} {
+		changed := identity
+		const alternate = "872479cf-17d2-450e-b88e-6427806a0229"
+		if key == "pi" {
+			changed.PairingID = alternate
+		} else {
+			changed.SystemPairingID = alternate
 		}
-	}
-	const alternate = "3138c59b-9446-4860-a219-fbfba8df13d4"
-	for _, psi := range []string{testSystemPairingID, alternate} {
-		services, err := Records("Receiver", "02AABBCCDDEE", testPairingID, psi, 7000)
+		got, err := Records("Living Room", changed, 7000)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(services) != 1 || services[0].TXT["psi"] != psi {
-			t.Fatal("missing system pairing ID")
+		want[0].TXT[key] = alternate
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("changing %s must preserve other fields", key)
 		}
-		delete(services[0].TXT, "psi")
-		baseline := []Service{{Instance: "Receiver", Type: "_airplay._tcp", Port: 7000, TXT: map[string]string{
-			"deviceid": "02:AA:BB:CC:DD:EE", "features": expectedAirPlayFeatures, "model": "FreeAir1,1", "srcvers": "1.0", "pi": testPairingID,
-		}}}
-		if !reflect.DeepEqual(services, baseline) {
-			t.Fatal("changing psi must preserve all other AirPlay fields")
-		}
+		want[0].TXT[key] = services[0].TXT[key]
 	}
 }
 
-func TestRecordsRequirePairingID(t *testing.T) {
-	for _, id := range []string{"", "invalid", strings.ToUpper(testPairingID)} {
-		if _, err := Records("Receiver", "02AABBCCDDEE", id, testSystemPairingID, 7000); err == nil {
-			t.Errorf("accepted invalid pi %q", id)
+func TestRecordsRejectInvalidIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Identity)
+	}{
+		{"missing pi", func(i *Identity) { i.PairingID = "" }},
+		{"invalid pi", func(i *Identity) { i.PairingID = "invalid" }},
+		{"uppercase pi", func(i *Identity) { i.PairingID = strings.ToUpper(i.PairingID) }},
+		{"missing psi", func(i *Identity) { i.SystemPairingID = "" }},
+		{"invalid psi", func(i *Identity) { i.SystemPairingID = "invalid" }},
+		{"uppercase psi", func(i *Identity) { i.SystemPairingID = strings.ToUpper(i.SystemPairingID) }},
+		{"pi equals psi", func(i *Identity) { i.SystemPairingID = i.PairingID }},
+		{"invalid group", func(i *Identity) { i.GroupID = "invalid" }},
+		{"group equals pi", func(i *Identity) { i.GroupID = i.PairingID }},
+		{"group equals psi", func(i *Identity) { i.GroupID = i.SystemPairingID }},
+		{"invalid key", func(i *Identity) { i.PublicKey = "invalid" }},
+		{"uppercase key", func(i *Identity) { i.PublicKey = strings.ToUpper(i.PublicKey) }},
+	} {
+		identity := testIdentity()
+		tc.change(&identity)
+		if _, err := Records("Receiver", identity, 7000); err == nil {
+			t.Errorf("accepted %s", tc.name)
 		}
 	}
 }
 
 func TestRecordsAcceptsUTF8NameThrough63Bytes(t *testing.T) {
 	for _, name := range []string{strings.Repeat("a", 63), strings.Repeat("界", 21)} {
-		services, err := Records(name, "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000)
+		services, err := Records(name, testIdentity(), 7000)
 		if err != nil {
 			t.Errorf("63-byte name %q rejected: %v", name, err)
 			continue
@@ -77,7 +92,7 @@ func TestRecordsAcceptsUTF8NameThrough63Bytes(t *testing.T) {
 		}
 	}
 	for _, name := range []string{strings.Repeat("a", 64), strings.Repeat("界", 21) + "a"} {
-		if _, err := Records(name, "02AABBCCDDEE", testPairingID, testSystemPairingID, 7000); err == nil {
+		if _, err := Records(name, testIdentity(), 7000); err == nil {
 			t.Errorf("accepted %d-byte name", len(name))
 		}
 	}
@@ -98,7 +113,9 @@ func TestRecordsRejectsInvalidNamesAndInputs(t *testing.T) {
 		{"valid", "A1B2C3D4E5F6", 0},
 	}
 	for _, tc := range cases {
-		if _, err := Records(tc.name, tc.id, testPairingID, testSystemPairingID, tc.port); err == nil {
+		identity := testIdentity()
+		identity.DeviceID = tc.id
+		if _, err := Records(tc.name, identity, tc.port); err == nil {
 			t.Errorf("Records(%q, %q, %d) unexpectedly succeeded", tc.name, tc.id, tc.port)
 		}
 	}

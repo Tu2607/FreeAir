@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -11,45 +12,77 @@ import (
 )
 
 const (
-	identityFile      = "device-id"
-	pairingFile       = "pairing-id"
-	systemPairingFile = "system-pairing-id"
+	identityFile           = "device-id"
+	pairingFile            = "pairing-id"
+	systemPairingFile      = "system-pairing-id"
+	groupIDFile            = "group-id"
+	discoveryPublicKeyFile = "discovery-public-key"
 )
 
-// DeviceID returns a persistent, synthetic per-user identifier. It never
-// reads a physical network adapter address.
-func DeviceID() (string, error) {
-	configDir, err := os.UserConfigDir()
+// Identity holds the public identifiers advertised by this receiver.
+type Identity struct {
+	DeviceID        string
+	PairingID       string
+	SystemPairingID string
+	GroupID         string
+	PublicKey       string
+}
+
+// LoadIdentity loads or creates the current user's discovery identifiers.
+func LoadIdentity() (Identity, error) {
+	dir, err := os.UserConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("locate user configuration directory: %w", err)
+		return Identity{}, fmt.Errorf("locate user configuration directory: %w", err)
 	}
-	return deviceID(configDir)
+	return loadIdentity(dir)
+}
+
+func loadIdentity(configDir string) (Identity, error) {
+	id, err := deviceID(configDir)
+	if err != nil {
+		return Identity{}, err
+	}
+	pi, err := pairingID(configDir)
+	if err != nil {
+		return Identity{}, err
+	}
+	psi, err := systemPairingID(configDir)
+	if err != nil {
+		return Identity{}, err
+	}
+	gid, err := persistentIdentity(configDir, groupIDFile, "group ID", newPairingID, validPairingID)
+	if err != nil {
+		return Identity{}, err
+	}
+	key, err := persistentIdentity(configDir, discoveryPublicKeyFile, "discovery public key", newDiscoveryPublicKey, validDiscoveryPublicKey)
+	if err != nil {
+		return Identity{}, err
+	}
+	return Identity{DeviceID: id, PairingID: pi, SystemPairingID: psi, GroupID: gid, PublicKey: key}, nil
+}
+
+func newDiscoveryPublicKey() (string, error) {
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(publicKey), nil
+}
+
+func validDiscoveryPublicKey(value string) bool {
+	if len(value) != ed25519.PublicKeySize*2 || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 func deviceID(configDir string) (string, error) {
 	return persistentIdentity(configDir, identityFile, "device ID", newDeviceID, validDeviceID)
 }
 
-// PairingID returns a persistent per-user AirPlay pairing identifier.
-func PairingID() (string, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("locate user configuration directory: %w", err)
-	}
-	return pairingID(configDir)
-}
-
 func pairingID(configDir string) (string, error) {
 	return persistentIdentity(configDir, pairingFile, "pairing ID", newPairingID, validPairingID)
-}
-
-// SystemPairingID returns a persistent, independent AirPlay system pairing identifier.
-func SystemPairingID() (string, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("locate user configuration directory: %w", err)
-	}
-	return systemPairingID(configDir)
 }
 
 func systemPairingID(configDir string) (string, error) {

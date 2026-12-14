@@ -18,6 +18,8 @@ For each step, verify the relevant outcomes.
 
 For live mirroring acceptance, select FreeAir on a Mac, confirm changing desktop content appears on the Windows PC and disconnect cleanly.
 
+The default build uses the [frozen discovery profile](#frozen-discovery-baseline--001f). Follow the [README](../README.md#build-from-source) for the current executable. The numbered trials below preserve historical results. Their experimental tags and packaging commands belong to the Git snapshot `discovery-001f` and may require archived artifacts. Current builds have no profile selectors.
+
 ## Step 001 handoff
 
 The portable tests cover command options, synthetic identity, records, adapter selection, registration rollback, connection closure, cancellation and network changes. The listener tests require permission to bind loopback. Run `go test -race ./...` on macOS. Cross-compile the Windows tests using `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go test -c -o dist/discovery.test.exe ./internal/discovery`. Run the resulting test executable with `-test.v` on Windows to include native ABI and callback tests.
@@ -240,6 +242,10 @@ The tester selected the renamed receiver and reported a connection failure. At 2
 On 2026-12-13 the tester accepted the [13-key 001F profile](specs/001f-13-key-record.md) as the reference for future discovery comparisons. Preserve its TXT values, identity behavior and AirPlay-only registration when comparing later session work. Verify a fresh Bonjour arrival and endpoint creation alongside menu visibility because the menu can retain withdrawn receivers.
 
 The archived Windows AMD64 candidate at `dist/001f/candidate/FreeAir.exe` has SHA-256 `fd0d74c89714dca5602c42fad315b84b554010b4081d15d3944afc04d1494b64`. A local Go 1.26.6 rebuild with `-trimpath -tags freeair_001f` matched it byte for byte before freezing. Go may embed different VCS metadata on later builds. The Windows deployment hash, native test results and local listener closure remain unverified. No single removed field has been established as causal. The discovery public key has no retained private key and cannot authenticate a session.
+
+### Consolidation check
+
+The untagged implementation produced identical service records to the tagged 001F snapshot using the same temporary identity files across three names and two ports. The macOS race suite, host and Windows vet, and Windows AMD64 executable and test cross-builds passed. The live observations above belong to the frozen binary.
 
 ## Subsequent discovery experiments
 

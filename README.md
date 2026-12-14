@@ -31,10 +31,10 @@ Use `--help` for all options. No installation or automatic firewall edits. See [
 
 ## Build from source
 
-Build the frozen discovery profile from the repository root on macOS with Go 1.26.6. Keep the tag because an untagged build still uses the earlier six-field record.
+Build the 13-field discovery profile from the repository root on macOS with Go 1.26.6. No build tag is required.
 
 ```sh
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags freeair_001f -o dist/FreeAir.exe ./cmd/freeair
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o dist/FreeAir.exe ./cmd/freeair
 ```
 
 Copy just `dist/FreeAir.exe` to the PC. See the [roadmap](docs/ROADMAP.md) for subsequent milestones.

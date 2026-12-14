@@ -104,19 +104,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	id, err := discovery.DeviceID()
+	identity, err := discovery.LoadIdentity()
 	if err != nil {
-		return fmt.Errorf("device identity: %w", err)
+		return fmt.Errorf("discovery identity: %w", err)
 	}
-	pi, err := discovery.PairingID()
-	if err != nil {
-		return fmt.Errorf("pairing identity: %w", err)
-	}
-	psi, err := discovery.SystemPairingID()
-	if err != nil {
-		return fmt.Errorf("system pairing identity: %w", err)
-	}
-	records, err := buildRecords(o.name, id, pi, psi, uint16(o.port))
+	records, err := discovery.Records(o.name, identity, uint16(o.port))
 	if err != nil {
 		return err
 	}
