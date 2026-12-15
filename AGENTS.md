@@ -1,6 +1,6 @@
 # FreeAir
 
-FreeAir is an independently developed AirPlay receiver for Windows x86_64, written primarily in Go.
+FreeAir is a LAN screen mirroring project with a macOS host and a Windows x86_64 client, written primarily in Go.
 
 ## Engineering philosophy
 
@@ -44,6 +44,7 @@ Read the first four documents before beginning any assignment.
 | [Roadmap](docs/ROADMAP.md) | Milestones and progress |
 | [Decisions](docs/decisions/README.md) | Architectural decisions |
 | [Research](docs/research/README.md) | Technical research |
+| [MVP](docs/specs/freeair_spec.md) | Host, client and QUIC milestones |
 | [Specifications](docs/specs/README.md) | Implementation specifications |
 
 ## Working rules

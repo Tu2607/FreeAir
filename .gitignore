@@ -1,4 +1,10 @@
 /dist/
-/FreeAir.exe
+/build/
+/native/win_renderer/build/
+/host
+/client.exe
+/freeair-host
+/freeair-client.exe
 *.test.exe
+*.h265
 .DS_Store
