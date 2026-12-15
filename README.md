@@ -1,8 +1,19 @@
 # FreeAir
 
-FreeAir aims to mirror a Mac desktop to a Windows x64 PC over a trusted LAN at native resolution and low latency. The [MVP specification](docs/specs/freeair_spec.md) calls for a macOS host and a Windows client connected over QUIC. Both applications are planned. See the [roadmap](docs/ROADMAP.md) for verification milestones.
+FreeAir is a planned screen mirroring tool for coding and desktop work. A Mac host sends one display to a Windows x64 client over the local network. The first target is 1440p at 60 fps.
 
-This branch contains the Go module and design documents. There are no runnable binaries yet. Start with the [development guide](docs/DEVELOPMENT.md) and [implementation specifications](docs/specs/README.md).
+**Status** — Milestone 1 begins with a [loopback QUIC recovery experiment](docs/specs/001-quic-recovery-baseline.md). The host and client have yet to be implemented. Commands in the design describe planned behavior.
+
+## Start here
+
+| To understand | Read |
+| --- | --- |
+| Goals and scope | [Project](docs/PROJECT.md) |
+| Setup, trust, protocol and playback | [Architecture](docs/ARCHITECTURE.md) |
+| First-use risk and network exposure | [Security](docs/SECURITY.md) · [Networking](docs/NETWORKING.md) |
+| What's next | [Roadmap](docs/ROADMAP.md) · [Step specifications](docs/specs/README.md) |
+| Building and verifying each step | [Development](docs/DEVELOPMENT.md) · [Testing](docs/TESTING.md) |
+| Why the design changed | [Decisions](docs/decisions/README.md) · [Research](docs/research/README.md) |
 
 ## AirPlay archive
 
