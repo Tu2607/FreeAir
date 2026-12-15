@@ -37,15 +37,18 @@ Read the first four documents before beginning any assignment.
 | --- | --- |
 | [Project](docs/PROJECT.md) | Objectives and scope |
 | [Security](docs/SECURITY.md) | Security requirements |
-| [Architecture](docs/ARCHITECTURE.md) | Product design |
+| [Architecture](docs/ARCHITECTURE.md) | Authoritative product architecture |
 | [Development](docs/DEVELOPMENT.md) | Engineering conventions |
 | [Networking](docs/NETWORKING.md) | Protocols, ports and firewall |
 | [Testing](docs/TESTING.md) | Validation requirements |
 | [Roadmap](docs/ROADMAP.md) | Milestones and progress |
 | [Decisions](docs/decisions/README.md) | Architectural decisions |
 | [Research](docs/research/README.md) | Technical research |
-| [MVP](docs/specs/freeair_spec.md) | Host, client and QUIC milestones |
 | [Specifications](docs/specs/README.md) | Implementation specifications |
+
+## Documentation ownership
+
+Keep the current design in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Link to the relevant section instead of duplicating the design in guides or step specifications. Keep research and decisions for rationale, approved step specifications for implementation history and the testing guide for verification.
 
 ## Working rules
 

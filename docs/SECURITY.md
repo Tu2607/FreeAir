@@ -2,7 +2,17 @@
 
 A device on the same network can send malformed traffic or attempt an unwanted connection. A network connection alone grants no permission to view or present a desktop.
 
-**Open for Milestone 1.** [MVP section 6.1](specs/freeair_spec.md) proposes optional certificate pinning. Without verification the client cannot establish the host’s identity. Pinning alone does not authorize a viewer on the Mac. Resolve both trust directions and private-interface binding before approving the transport step. The example CLI flags do not grant exceptions to these requirements.
+## Mutual authentication
+
+Enforce [device trust](ARCHITECTURE.md#device-trust) on every streaming connection, including reconnects. Reject missing, invalid, expired, unapproved or revoked credentials before processing application messages. Disable early data. Never accept an unknown key automatically or grant access based on a LAN address.
+
+Only local approval may change trusted keys. Preserve existing trust on interrupted updates. Fail closed when key material or trust records cannot be loaded. Never export private keys during provisioning.
+
+## First-use risk
+
+Enrollment is the only mode that may inspect an unknown peer certificate. Require explicit local opt-in on each end, a bounded approval window and a fresh authenticated connection before any streaming. A device name or IP address is only a hint. Never downgrade to enrollment after a failed reconnect.
+
+[Trust On First Use](https://www.rfc-editor.org/rfc/rfc7435.html) cannot rule out an active intermediary on first contact. Approving the wrong public key can preserve that mistake across reconnects. Pair only on a network you trust. For stronger assurance, use `--verbose` and compare both full fingerprints directly on the two screens. Reject any mismatch. If the wrong device was approved, forget it and repeat enrollment.
 
 ## Shared requirements
 
