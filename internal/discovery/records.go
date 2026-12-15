@@ -17,6 +17,13 @@ type Service struct {
 
 const airPlayType = "_airplay._tcp"
 
+// Advertised capability values. Diagnostic builds may override them with
+// -ldflags "-X freeair/internal/discovery.featuresTXT=... -X ...flagsTXT=...".
+var (
+	featuresTXT = "0x7F8AD0,0x38BCB46"
+	flagsTXT    = "0x244"
+)
+
 // Records constructs the AirPlay discovery advertisement.
 func Records(name string, identity Identity, port uint16) ([]Service, error) {
 	if err := validateName(name); err != nil {
@@ -51,8 +58,8 @@ func Records(name string, identity Identity, port uint16) ([]Service, error) {
 		"gid":       identity.GroupID,
 		"pk":        identity.PublicKey,
 		"model":     "FreeAir1,1",
-		"features":  "0x7F8AD0,0x38BCB46",
-		"flags":     "0x244",
+		"features":  featuresTXT,
+		"flags":     flagsTXT,
 		"srcvers":   "377.25.06",
 		"protovers": "1.1",
 		"acl":       "0",

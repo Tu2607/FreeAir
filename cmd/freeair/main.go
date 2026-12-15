@@ -8,16 +8,19 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"freeair/internal/discovery"
+	"freeair/internal/session"
 )
 
 type options struct {
 	name                       string
 	port, index                int
 	list, verbose, allowPublic bool
+	forgetSenders              bool
 }
 
 func parse(args []string, output io.Writer, hostname func() (string, error)) (options, error) {
@@ -25,7 +28,7 @@ func parse(args []string, output io.Writer, hostname func() (string, error)) (op
 	f := flag.NewFlagSet("FreeAir", flag.ContinueOnError)
 	f.SetOutput(output)
 	f.Usage = func() {
-		fmt.Fprintln(output, "FreeAir — Windows AirPlay discovery only (no mirroring yet)\nUsage: FreeAir.exe [options]")
+		fmt.Fprintln(output, "FreeAir — Windows AirPlay receiver in development (no mirroring yet)\nUsage: FreeAir.exe [options]")
 		f.PrintDefaults()
 	}
 	f.StringVar(&o.name, "name", "", "Receiver name (defaults to this PC's name)")
@@ -34,6 +37,7 @@ func parse(args []string, output io.Writer, hostname func() (string, error)) (op
 	f.BoolVar(&o.allowPublic, "allow-public", false, "Permit a Public profile on a trusted LAN (requires --interface)")
 	f.BoolVar(&o.list, "list-interfaces", false, "Show adapters and eligibility, then exit")
 	f.BoolVar(&o.verbose, "verbose", false, "Show registration details and startup time")
+	f.BoolVar(&o.forgetSenders, "forget-senders", false, "Remove all paired Macs, then exit")
 	if err := f.Parse(args); err != nil {
 		return o, err
 	}
@@ -58,7 +62,7 @@ func parse(args []string, output io.Writer, hostname func() (string, error)) (op
 	if o.allowPublic && !indexed {
 		return o, errors.New("--allow-public requires --interface <index>")
 	}
-	if o.list {
+	if o.list || o.forgetSenders {
 		return o, nil
 	}
 	if !named {
@@ -82,6 +86,18 @@ func run() error {
 	}
 	if err != nil {
 		return err
+	}
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return fmt.Errorf("locate user configuration directory: %w", err)
+	}
+	trustPath := filepath.Join(config, "FreeAir", "paired-senders")
+	if o.forgetSenders {
+		if err := os.Remove(trustPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		fmt.Println("Removed all paired Macs. Each Mac will need a new code.")
+		return nil
 	}
 	all, err := discovery.Adapters()
 	if err != nil {
@@ -112,17 +128,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	trust, err := session.OpenTrustStore(trustPath)
+	if err != nil {
+		return err
+	}
+	server := &session.Server{Out: os.Stdout, Key: identity.ReceiverKey, PairingID: identity.PairingID, Trust: trust}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
-	fmt.Printf("FreeAir | Discovery only\nReceiver: %s\n%s network: %s (%d)\nTCP: %s:%d\n", o.name, a.Profile, a.Name, a.Index, a.IP, o.port)
+	fmt.Printf("FreeAir | Discovery and pairing (no mirroring yet)\nReceiver: %s\n%s network: %s (%d)\nTCP: %s:%d\n", o.name, a.Profile, a.Name, a.Index, a.IP, o.port)
 	if a.Profile == discovery.Public {
 		fmt.Println("Public profile: local peers can discover this PC and its receiver ID.")
 	}
-	return discovery.Run(ctx, a, records, discovery.Adapters, discovery.Register, func() {
+	return discovery.Run(ctx, a, records, discovery.Adapters, discovery.Register, server.Serve, func() {
 		if o.verbose {
 			fmt.Printf("Registered _airplay._tcp via Windows mDNS (UDP 5353) in %s\n", time.Since(start).Round(time.Millisecond))
 		}
-		fmt.Println("Advertised. Check Screen Mirroring on your Mac. Streaming is not available yet.\nPress Ctrl+C to stop.")
+		fmt.Println("Advertised. Select this PC in Screen Mirroring on your Mac. A first-time Mac asks for the code shown here. Mirroring is not available yet.\nPress Ctrl+C to stop.")
 	})
 }
 

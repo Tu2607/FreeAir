@@ -6,13 +6,22 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 )
 
 type RegisterFunc func(context.Context, Adapter, Service) (func() error, error)
 
-// Run owns the listener and the AirPlay registration. No connection can start a session.
-func Run(parent context.Context, a Adapter, records []Service, adapters func() ([]Adapter, error), register RegisterFunc, ready func()) (err error) {
+// Handler serves one accepted connection. It must close the connection when done.
+// Run closes the connection on shutdown, which unblocks any pending read.
+type Handler func(net.Conn)
+
+// maxConnections bounds concurrently handled connections. Others close at once.
+const maxConnections = 4
+
+// Run owns the listener and the AirPlay registration. A nil handler closes
+// each connection immediately.
+func Run(parent context.Context, a Adapter, records []Service, adapters func() ([]Adapter, error), register RegisterFunc, handle Handler, ready func()) (err error) {
 	if len(records) != 1 || records[0].Type != airPlayType || records[0].Port == 0 {
 		return errors.New("expected one AirPlay service with a nonzero TCP port")
 	}
@@ -45,29 +54,54 @@ func Run(parent context.Context, a Adapter, records []Service, adapters func() (
 	if e != nil {
 		return fmt.Errorf("bind %s (check --port and adapter): %w", addr, e)
 	}
-	return serve(parent, listener, a, service, check, register, ready)
+	return serve(parent, listener, a, service, check, register, handle, ready)
 }
 
-func serve(parent context.Context, listener *net.TCPListener, a Adapter, service Service, check func() error, register RegisterFunc, ready func()) (err error) {
+func serve(parent context.Context, listener *net.TCPListener, a Adapter, service Service, check func() error, register RegisterFunc, handle Handler, ready func()) (err error) {
 	ctx, stop := context.WithCancelCause(parent)
 	var withdraw func() error
+	var conns sync.WaitGroup
 	defer func() {
 		stop(nil)
 		listener.Close()
+		conns.Wait()
 		if withdraw != nil {
 			err = errors.Join(err, withdraw())
 		}
 	}()
-	go func() {
+	slots := make(chan struct{}, maxConnections)
+	conns.Go(func() {
 		for {
 			c, e := listener.AcceptTCP()
 			if e != nil {
 				stop(e)
 				return
 			}
-			c.Close()
+			if handle == nil {
+				c.Close()
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			default:
+				c.Close()
+				continue
+			}
+			done := make(chan struct{})
+			conns.Go(func() {
+				defer func() { <-slots }()
+				defer close(done)
+				handle(c)
+			})
+			conns.Go(func() {
+				select {
+				case <-ctx.Done():
+					c.Close()
+				case <-done:
+				}
+			})
 		}
-	}()
+	})
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()

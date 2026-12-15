@@ -1,6 +1,8 @@
 # Research
 
-**Step 001 is open.** The Mac resolved both FreeAir services through Bonjour and connected to TCP 7000. The receiver did not appear in Screen Mirroring. Withholding RAOP removed a parser error. Screen Mirroring still omitted FreeAir.
+## AirPlay prototype history
+
+**Step 001 reached Screen Mirroring with the 001F record. Step 002 is blocked.** macOS requires MFi authentication to pair with a receiver advertising that record. See [note 008](008-pairing-and-mfi.md).
 
 | Note | Question |
 | --- | --- |
@@ -11,6 +13,7 @@
 | [005 · Post-001A diagnostics](005-post-001a-diagnostics.md) | What did Gemini find in the wider AirPlay logs, beyond the Bonjour cache? |
 | [006 · AirPlay-only results](006-001b-airplay-only-results.md) | What changed when FreeAir stopped advertising RAOP? |
 | [007 · Feature bitmask analysis](007-001c-feature-bitmask-analysis.md) | How do the cache tokens and advertised feature bits compare across receivers? |
+| [008 · Pairing and MFi](008-pairing-and-mfi.md) | How does macOS pair with FreeAir, and why does it fail at MFi? |
 
 ## Reading the diagnostic evidence
 

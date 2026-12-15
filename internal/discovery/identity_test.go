@@ -1,6 +1,8 @@
 package discovery
 
 import (
+	"crypto/ed25519"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -301,7 +303,8 @@ func TestSystemPairingIDReportsStorageErrors(t *testing.T) {
 func TestIdentityRejectsMalformedStoredValues(t *testing.T) {
 	for _, tc := range []struct{ file, value string }{
 		{groupIDFile, "not-a-uuid\n"},
-		{discoveryPublicKeyFile, "not-a-public-key\n"},
+		{receiverKeyFile, "not-a-key\n"},
+		{receiverKeyFile, "00\n"},
 	} {
 		root := t.TempDir()
 		dir := filepath.Join(root, "FreeAir")
@@ -324,10 +327,13 @@ func TestIdentityPersistenceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, err := loadIdentity(root)
-	if err != nil || first != second {
+	if err != nil || first.PublicKey != second.PublicKey || !first.ReceiverKey.Equal(second.ReceiverKey) || first.DeviceID != second.DeviceID || first.GroupID != second.GroupID {
 		t.Fatalf("identity did not persist: %#v %#v %v", first, second, err)
 	}
-	if !validDiscoveryPublicKey(first.PublicKey) {
-		t.Fatal("generated public key invalid")
+	if !validDiscoveryPublicKey(first.PublicKey) || len(first.ReceiverKey) != ed25519.PrivateKeySize {
+		t.Fatal("generated receiver key invalid")
+	}
+	if hex.EncodeToString(first.ReceiverKey.Public().(ed25519.PublicKey)) != first.PublicKey {
+		t.Fatal("advertised key does not match the receiver key")
 	}
 }

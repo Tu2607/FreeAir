@@ -1,6 +1,10 @@
 # Testing
 
-Once the Go module exists, run applicable checks from the repository root.
+Use [MVP section 10](specs/freeair_spec.md) for the ordered checks and acceptance targets. Record results for each platform before advancing. The AirPlay results below do not count toward MVP verification.
+
+## General Go checks
+
+Run applicable checks from the repository root.
 
 ```sh
 go vet ./...
@@ -250,3 +254,63 @@ The untagged implementation produced identical service records to the tagged 001
 ## Subsequent discovery experiments
 
 Use the last verified record as the baseline and run each new candidate once by default. Verify withdrawal between builds, resolve fresh TXT and record the Mac logs and menu result. Repeat a control when a signal changes, the baseline is uncertain or observations conflict. If several fields change together, isolate the contributing fields before assigning a cause.
+
+## Step 002 Stage 1 · Observe connection requests
+
+The [Stage 1 build](specs/002-session-authorization.md#work-sequence-and-live-gates) keeps the frozen 001F advertisement. It logs each request on TCP 7000 and never pairs. Portable tests cover request framing limits, pipelined requests, CSeq injection, log redaction, the connection limit and shutdown of held connections. A 60-second fuzz run of the request parser found no failures.
+
+1. Verify `dist/002-stage1/SHA256SUMS` against `Get-FileHash` on the PC. Run `.\discovery.test.exe -test.v` there.
+2. Start `.\FreeAir.exe --verbose` with the usual adapter options. Confirm Screen Mirroring still lists the PC.
+3. On the Mac, start the [001B log stream](#step-001b--airplay-only-experiment), then select FreeAir once. Note whether the Mac shows a code prompt or an error.
+4. Copy the console request lines. They contain no identifiers or body contents, but check before sharing. Record the matching Mac log lines locally.
+5. Press Ctrl+C and confirm withdrawal and listener closure.
+
+### Stage 1 results · 2026-12-14
+
+At 00:58:55 PC local time the Mac (AirPlay/1005.13.5) opened one connection and sent four requests.
+
+| CSeq | Request | Body | FreeAir reply |
+| --- | --- | --- | --- |
+| 0 | `POST /pair-verify`, `X-Apple-HKP: 3`, `X-Apple-CombineGetInfo` present | 40-byte TLV8: Method (1 byte), State (1 byte), PublicKey (32 bytes) | 200, State 2 with Authentication error |
+| 1 | `GET /info` | 70-byte binary plist | 501 |
+| 2 | `GET /info` | 70-byte binary plist | 501 |
+| 3 | `POST /pair-pin-start`, `X-Apple-HKP: 3`, `X-Apple-SupportedPINLengths` present | Empty | 501 |
+
+No code prompt appeared. The Mac used normal HomeKit pairing (`X-Apple-HKP: 3`), not transient pairing. Rejecting pair-verify made it request a code, so flags `0x244` with bit 48 still set was enough to reach the PIN path. The 501 to pin-start most likely ended the attempt. The follow-up build accepts `pair-pin-start` with 200 and prints a throwaway code so the prompt and the pair-setup request can be observed. Pairing still fails by design.
+
+The Mac log for the same attempt showed `isPeerKnown: no`, pairing flags `0x4D` (MFi, System, PerDevice, UserSession) and pair-verify M1 with Method 7. It treated the State 2 error as `kNotFoundErr` because no receiver public key came back. It then sent `GET /info` (`apsession_fetchInfo`) and, after both returned 501, started "Pair-setup over Infra" with `pair-pin-start`. The 501 there ended activation after 146 ms with `Not Implemented`. The Mac did not need `/info` to succeed before trying pair-setup.
+
+### Stage 1 follow-up results · 2026-12-14
+
+With `pair-pin-start` accepted, the Mac logged `Setting PIN length to 4`, treated the empty 200 as `Unauthorized` and asked its authorization delegate for a code. The code prompt appeared. About 3 seconds after code entry it opened a new connection, sent `GET /info` (501), then "Control pair-setup CU, type 3" with pairing flags `0x4D` (MFi, System, PerDevice, UserSession). Pair-setup M1 carried Method `0x01` and State `0x01`, with `X-Apple-HKP: 3` and a plist `Content-Type` on a TLV8 body. FreeAir's 501 ended activation.
+
+In HomeKit pairing, Method 1 is pair-setup with MFi authentication. The receiver must sign with an Apple-certified authentication chip, which FreeAir cannot do. The advertised feature bit 51 (SupportsUnifiedPairSetupAndMFi) is the likely cause. Bit 43 was not tested separately.
+
+### Stage 1C · Feature bit 51 cleared
+
+Diagnostic candidate in `dist/002-stage1c`. The only advertisement change from 001F is `features=0x7F8AD0,0x383CB46` (bit 51 cleared). The console now also prints the value of one-byte TLV items such as Method and State.
+
+1. Verify the hashes and run `discovery.test.exe -test.v`.
+2. Stop the previous receiver and confirm withdrawal. Start the candidate. Resolve the fresh TXT record on the Mac and confirm only `features` changed. Record Screen Mirroring visibility.
+3. Select FreeAir, enter any code, and record the pair-setup M1 Method value and the Mac's pairing flags.
+
+Expected if bit 51 is the cause: FreeAir stays visible, the flags drop MFi, and M1 carries Method `0x00`. Bring any other result back for review.
+
+#### Stage 1C results · 2026-12-14
+
+At 01:12:53 PC-adjacent Mac time the Mac logged fresh PTR and TXT arrival, then `Ignoring device found unpaired` for FreeAir. No endpoint was created and the code window never appeared. With the 001F mask the same Mac had classified FreeAir as unpaired and still created endpoints. Clearing bit 51 alone removed FreeAir from Screen Mirroring, so this Mac lists an unpaired receiver of this shape only when it advertises unified pair-setup with MFi. The source reverts to the 001F mask. Whether the Mac enforces the MFi proof in pair-setup M4 can only be tested once SRP pair-setup exists.
+
+## Step 002 Stage 3 · Pairing build
+
+`dist/002-stage3` keeps the 001F TXT record except `pk`, which now comes from the new DPAPI-protected receiver key. It implements pair-pin-start, pair-setup M1–M6, pair-verify and the encrypted control channel. Portable tests cover SRP against the HomeKit ADK test vector, full in-process pairing and verification, wrong codes, lockout, unknown senders, transient and out-of-order pair-setup, trust-store corruption, frame tampering, and fuzzing of TLV8 and request parsing.
+
+1. Verify the hashes and run `discovery.test.exe -test.v` on the PC. It exercises DPAPI.
+2. Start FreeAir and confirm it still appears in Screen Mirroring with the new `pk`.
+3. Select it and enter the code printed in the console. Record the console output and the Mac's `APPairingClientCoreUtils` lines after pair-setup M4. This shows whether the Mac accepts M4 without MFi.
+4. If pairing completes, select FreeAir again. It should verify without a code, and the console should log `(encrypted)` requests. Then run `--forget-senders` and confirm the code is requested again.
+
+### Stage 3 results · 2026-12-14
+
+The new receiver key kept FreeAir visible. The Mac requested `pair-pin-start` (supported code lengths `4,6`), the console showed a code, and the tester entered it. Pair-setup M1 used Method 1. FreeAir's SRP M2 was accepted, the Mac's M3 proof verified against the real code ("code accepted"), and FreeAir returned M4 with its proof and no MFi data. The Mac logged `MFi verify failed: kNotFoundErr`, then `kMFiVerifyErr` and `kFigEndpointError_AuthenticationFailed`, and never sent M5.
+
+The code-based SRP exchange is correct against a real Mac. With this advertisement, macOS enforces MFi authentication in pair-setup M4. Only Apple-certified receivers can supply that signature. Clearing bit 51 avoids the MFi method but makes macOS ignore the unpaired receiver ([Stage 1C](#stage-1c--feature-bit-51-cleared)). The HomeKit pairing route is closed for an uncertified receiver unless another advertisement lets macOS list an unpaired receiver without MFi.

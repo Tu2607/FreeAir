@@ -1,7 +1,7 @@
 # Project overview
 
-FreeAir lets a Mac user select a Windows x86_64 PC in the native macOS Screen Mirroring menu. The receiver runs on Windows. The Mac needs no companion app.
+FreeAir’s [MVP](specs/freeair_spec.md) mirrors one macOS display to one Windows x64 PC over a trusted LAN. Run `freeair-host` on the Mac and connect `freeair-client` on Windows to its address. The goal is hardware-accelerated video at native pixel dimensions and 60 fps or better.
 
-The first end-to-end milestone is a live Mac desktop displayed in a window on the PC over the local network. Discovery alone is an intermediate result. Audio and reliable reconnection follow in the [roadmap](ROADMAP.md).
+Version 1 covers video only. Audio and input forwarding are optional future work. See the [roadmap](ROADMAP.md) for the four verification milestones.
 
-AirServer is a usability reference. FreeAir will have its own implementation. Protected content, multiple simultaneous senders and a polished installer are outside the initial scope.
+The [AirPlay 2 prototype](research/008-pairing-and-mfi.md) reached the native Screen Mirroring menu but stalled at pair setup. The MVP requires software on both machines.

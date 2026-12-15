@@ -12,11 +12,13 @@ import (
 )
 
 const (
-	identityFile           = "device-id"
-	pairingFile            = "pairing-id"
-	systemPairingFile      = "system-pairing-id"
-	groupIDFile            = "group-id"
-	discoveryPublicKeyFile = "discovery-public-key"
+	identityFile      = "device-id"
+	pairingFile       = "pairing-id"
+	systemPairingFile = "system-pairing-id"
+	groupIDFile       = "group-id"
+	// receiverKeyFile holds the hex-encoded, DPAPI-protected Ed25519 seed.
+	// It replaced discovery-public-key, which had no private key.
+	receiverKeyFile = "receiver-key"
 )
 
 // Identity holds the public identifiers advertised by this receiver.
@@ -25,7 +27,8 @@ type Identity struct {
 	PairingID       string
 	SystemPairingID string
 	GroupID         string
-	PublicKey       string
+	PublicKey       string             // hex Ed25519 public key advertised as pk
+	ReceiverKey     ed25519.PrivateKey // signs pairing messages; never logged
 }
 
 // LoadIdentity loads or creates the current user's discovery identifiers.
@@ -54,19 +57,39 @@ func loadIdentity(configDir string) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	key, err := persistentIdentity(configDir, discoveryPublicKeyFile, "discovery public key", newDiscoveryPublicKey, validDiscoveryPublicKey)
+	stored, err := persistentIdentity(configDir, receiverKeyFile, "receiver key", newReceiverKey, func(v string) bool { return receiverKey(v) != nil })
 	if err != nil {
 		return Identity{}, err
 	}
-	return Identity{DeviceID: id, PairingID: pi, SystemPairingID: psi, GroupID: gid, PublicKey: key}, nil
+	key := receiverKey(stored)
+	return Identity{DeviceID: id, PairingID: pi, SystemPairingID: psi, GroupID: gid, PublicKey: hex.EncodeToString(key.Public().(ed25519.PublicKey)), ReceiverKey: key}, nil
 }
 
-func newDiscoveryPublicKey() (string, error) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+func newReceiverKey() (string, error) {
+	seed := make([]byte, ed25519.SeedSize)
+	if _, err := rand.Read(seed); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(publicKey), nil
+	blob, err := protect(seed)
+	clear(seed)
+	if err != nil {
+		return "", fmt.Errorf("protect receiver key: %w", err)
+	}
+	return hex.EncodeToString(blob), nil
+}
+
+// receiverKey decodes and unprotects a stored key, or returns nil.
+func receiverKey(stored string) ed25519.PrivateKey {
+	blob, err := hex.DecodeString(stored)
+	if err != nil || len(blob) == 0 || len(blob) > 4096 {
+		return nil
+	}
+	seed, err := unprotect(blob)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil
+	}
+	defer clear(seed)
+	return ed25519.NewKeyFromSeed(seed)
 }
 
 func validDiscoveryPublicKey(value string) bool {

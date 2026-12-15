@@ -1,8 +1,14 @@
 # FreeAir
 
-A Windows x64 AirPlay receiver in development. The [001F discovery baseline](docs/TESTING.md#frozen-discovery-baseline--001f) appeared in macOS Screen Mirroring on the test LAN. It advertises 13 AirPlay TXT fields with RAOP disabled. It advertises the PC name and closes incoming connections immediately. Selecting it cannot start mirroring yet.
+FreeAir aims to mirror a Mac desktop to a Windows x64 PC over a trusted LAN at native resolution and low latency. The [MVP specification](docs/specs/freeair_spec.md) calls for a macOS host and a Windows client connected over QUIC. Both applications are planned. See the [roadmap](docs/ROADMAP.md) for verification milestones.
 
-## Try discovery
+## Legacy AirPlay prototype
+
+AirPlay 2 work stopped at [pair setup](docs/research/008-pairing-and-mfi.md). The instructions below apply only to the prototype.
+
+The [001F discovery baseline](docs/TESTING.md#frozen-discovery-baseline--001f) appeared in macOS Screen Mirroring on the test LAN. It advertises 13 AirPlay TXT fields with RAOP disabled. It advertises the PC name and logs the requests a Mac sends when you select it, without pairing. Selecting it cannot start mirroring yet.
+
+### Try discovery
 
 Connect both devices to the same trusted LAN. Automatic selection requires a Private Windows network profile. Run the executable from PowerShell as a standard user.
 
@@ -29,7 +35,7 @@ Local peers can discover the name, ID and endpoint. Avoid shared or untrusted ne
 
 Use `--help` for all options. No installation or automatic firewall edits. See [network scope](docs/NETWORKING.md) and [Windows and Mac checks](docs/TESTING.md) before changing firewall settings.
 
-## Build from source
+### Build the prototype from source
 
 Build the 13-field discovery profile from the repository root on macOS with Go 1.26.6. No build tag is required.
 
@@ -37,4 +43,4 @@ Build the 13-field discovery profile from the repository root on macOS with Go 1
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o dist/FreeAir.exe ./cmd/freeair
 ```
 
-Copy just `dist/FreeAir.exe` to the PC. See the [roadmap](docs/ROADMAP.md) for subsequent milestones.
+Copy just `dist/FreeAir.exe` to the PC. This executable cannot connect to the planned QUIC host.

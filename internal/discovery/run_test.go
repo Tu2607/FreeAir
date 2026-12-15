@@ -71,7 +71,7 @@ func TestLifecycle(t *testing.T) {
 				}
 				return nil
 			}
-			e = serve(ctx, listener, Adapter{}, Service{Type: airPlayType}, check, register, func() {
+			e = serve(ctx, listener, Adapter{}, Service{Type: airPlayType}, check, register, nil, func() {
 				ready = true
 				if registered != 1 {
 					t.Error("early readiness")
@@ -142,7 +142,7 @@ func TestPublicSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = Run(t.Context(), a, records, func() ([]Adapter, error) { return []Adapter{changed}, nil }, nil, nil)
+		err = Run(t.Context(), a, records, func() ([]Adapter, error) { return []Adapter{changed}, nil }, nil, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "selected network changed") {
 			t.Errorf("change from %s: %v", from, err)
 		}
@@ -152,9 +152,58 @@ func TestPublicSelection(t *testing.T) {
 func TestInvalidAdvertisementsFailBeforeNetworkAccess(t *testing.T) {
 	good := Service{Type: airPlayType, Instance: "Receiver", Port: 7000, TXT: map[string]string{"model": "FreeAir1,1"}}
 	for _, records := range [][]Service{nil, {good, good}, {{Type: "_other._tcp", Instance: good.Instance, Port: good.Port, TXT: good.TXT}}, {{Type: airPlayType, Instance: good.Instance, TXT: good.TXT}}, {{Type: airPlayType, Port: good.Port, TXT: good.TXT}}, {{Type: airPlayType, Port: good.Port, Instance: good.Instance}}} {
-		err := Run(t.Context(), Adapter{}, records, func() ([]Adapter, error) { t.Fatal("unexpected adapter lookup"); return nil, nil }, nil, nil)
+		err := Run(t.Context(), Adapter{}, records, func() ([]Adapter, error) { t.Fatal("unexpected adapter lookup"); return nil, nil }, nil, nil, nil)
 		if err == nil {
 			t.Fatalf("accepted invalid records: %v", records)
 		}
+	}
+}
+
+func TestHandlerLimitAndShutdown(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	started := make(chan struct{}, maxConnections+1)
+	returned := make(chan struct{}, maxConnections+1)
+	handle := func(c net.Conn) {
+		defer func() { c.Close(); returned <- struct{}{} }()
+		started <- struct{}{}
+		c.Read(make([]byte, 1)) // blocks until shutdown closes the connection
+	}
+	register := func(context.Context, Adapter, Service) (func() error, error) { return func() error { return nil }, nil }
+	err = serve(ctx, listener, Adapter{}, Service{Type: airPlayType}, func() error { return nil }, register, handle, func() {
+		defer cancel()
+		var held []net.Conn
+		for range maxConnections {
+			c, err := net.Dial("tcp4", listener.Addr().String())
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			held = append(held, c)
+			<-started
+		}
+		extra, err := net.Dial("tcp4", listener.Addr().String())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		extra.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := extra.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+			t.Error("connection over the limit was not closed:", err)
+		}
+		extra.Close()
+		for _, c := range held {
+			defer c.Close()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(returned) != maxConnections {
+		t.Errorf("%d handlers returned before serve, want %d", len(returned), maxConnections)
 	}
 }
