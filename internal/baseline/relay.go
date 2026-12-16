@@ -15,7 +15,8 @@ type RelayConfig struct {
 
 // Fault targets host-to-client UDP datagrams. Verify the affected video offsets in qlog.
 type Fault struct {
-	MinDropBytes            int // Skip small ACK-only datagrams when targeting a picture.
+	AfterHostBytes          uint64 // Skip this many host UDP payload bytes after arming.
+	MinDropBytes            int    // Skip small ACK-only datagrams when targeting a picture.
 	DropFinal, Blackout     bool
 	BlackoutFor, StartAfter time.Duration
 }
@@ -141,6 +142,7 @@ func (r *Relay) Close() error {
 }
 func (r *Relay) SetFault(f Fault) {
 	r.mu.Lock()
+	f.AfterHostBytes += r.stats.HostToClientBytes
 	r.fault = f
 	r.faultAt = time.Now()
 	r.stats.FaultOnsetAt = r.faultAt.Add(f.StartAfter)
@@ -191,7 +193,7 @@ func (r *Relay) run() {
 			elapsed := time.Since(r.faultAt)
 			f := r.fault
 			armed := !r.faultAt.IsZero() && elapsed >= f.StartAfter
-			drop := armed && f.DropFinal && n >= f.MinDropBytes
+			drop := armed && uint64(start) >= f.AfterHostBytes && f.DropFinal && n >= f.MinDropBytes
 			blackout := armed && f.Blackout && elapsed < f.StartAfter+f.BlackoutFor
 			if drop || blackout {
 				r.stats.DroppedDatagrams++

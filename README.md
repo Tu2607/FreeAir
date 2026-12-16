@@ -2,7 +2,7 @@
 
 FreeAir is a planned screen mirroring tool for coding and desktop work. A Mac host sends one display to a Windows x64 client over the local network. The first target is 1440p at 60 fps.
 
-**Status** — Milestone 1 begins with a [loopback QUIC recovery experiment](docs/specs/001-quic-recovery-baseline.md). The host and client have yet to be implemented. Commands in the design describe planned behavior.
+**Status** — Milestone 1 passed [protocol and QUIC loopback verification](docs/research/quic-transport-results.md). The host and client have yet to be implemented. Commands in the design describe planned behavior.
 
 ## Start here
 

@@ -1,6 +1,6 @@
 # FreeAir architecture
 
-This document defines the planned MVP. The [project scope](PROJECT.md), [security requirements](SECURITY.md) and [verification checklist](TESTING.md) govern implementation. No streaming milestone has been verified.
+This document defines the planned MVP. The [project scope](PROJECT.md), [security requirements](SECURITY.md) and [verification checklist](TESTING.md) govern implementation. See the [roadmap](ROADMAP.md) for verification status.
 
 | Topic | Design |
 | --- | --- |
@@ -21,11 +21,11 @@ The reference workload is coding at 2560 × 1440, 60 fps during motion and a tar
 
 ## Device trust
 
-Each installation creates a persistent Ed25519 identity and self-signed certificate locally. Protect the private key in macOS Keychain or with Windows current-user DPAPI. Private keys stay on their originating devices. The Mac authorizes one Windows receiver.
+Each installation creates a persistent Ed25519 identity and self-signed certificate locally. Protect the private key in macOS Keychain or with Windows current-user DPAPI. Private keys stay on their originating devices. Use one-year certificates. Renew at startup with the same key when 30 days or less remain. The Mac authorizes one Windows receiver.
 
 ### Enrollment
 
-Use explicit **Trust On First Use (TOFU)**. On both devices, the user starts a short, local `--pair` window. Exchange certificates and prove possession of the corresponding private keys during the QUIC TLS 1.3 handshake. In enrollment mode an unknown peer is a candidate only. Never send desktop data or accept normal session messages on this connection.
+Use explicit **Trust On First Use (TOFU)**. On both devices, the user starts a 60-second local `--pair` window for one candidate with zero application streams. Exchange certificates and prove possession of the corresponding private keys during the QUIC TLS 1.3 handshake. In enrollment mode an unknown peer is a candidate only. Never send desktop data or accept normal session messages on this connection.
 
 1. Show the candidate name, if available, and address for context. Prompt locally on both devices. Default to rejection. No PIN or key file transfer is required.
 2. With `--verbose`, show clearly labeled local and peer SHA-256 fingerprints of the DER-encoded SubjectPublicKeyInfo, encoded in unpadded Base64. The user can compare each peer value against the local value on the other machine before approving. Fingerprints are optional. See the [first-use risk](SECURITY.md#first-use-risk).
@@ -39,7 +39,7 @@ Require a full mutual TLS handshake on every new QUIC connection. Both ends vali
 
 ## Command-line interface
 
-These are planned commands. The example uses a private Mac address on the selected LAN. The binding default remains open.
+These are planned commands. The example uses a private Mac address on the selected LAN. The host must supply an assigned private address and port.
 
 | Action | Mac | Windows |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ Use [one UDP endpoint](NETWORKING.md) for enrollment and streaming. Only a trust
   - `MaxIdleTimeout: 6 * time.Second`
   - Allow one incoming bidirectional control stream on the host. On Windows allow bounded incoming unidirectional streams with room for a replacement while an old GOP is blocked. Reject unexpected stream directions.
 - **TLS 1.3 Config:**
-  - Use ALPN `freeair-v1` and enforce the [device trust policy](#device-trust) during the handshake. Require the client certificate on the Mac. Disable 0-RTT and set `SessionTicketsDisabled: true` on both peers to require fresh certificate exchange. Reject failed authentication without opening application streams or falling back to enrollment.
+  - Use only `freeair-pair-v1` during enrollment and only `freeair-v1` for streaming and enforce the [device trust policy](#device-trust) during the handshake. Require the client certificate on the Mac. Disable 0-RTT and set `SessionTicketsDisabled: true` on both peers to require fresh certificate exchange. Reject failed authentication without opening application streams or falling back to enrollment.
 
 ## Control messages
 
@@ -185,7 +185,9 @@ Serialize control writes. Keep only the latest unsent snapshot and send pending 
 4. **Switch safely.** A new stream alone does not prove recovery. Validate the configuration and complete IDR, reset decoder references as needed and confirm successful decode. Retire obsolete streams, release their buffers and ignore late completions. Never feed old dependent pictures into a new decoder chain.
 5. **Bound retries.** Retry a failed refresh on a timer with rate and retry limits. On session failure release resources and require fresh authentication before resuming. Do not wait indefinitely for another screen change.
 
-The initial retry-spacing candidate is 150 ms. Validate it against the 250 ms recovery target. Milestone 1 must also define how to detect a final update lost before any record bytes become visible. Test whether reliable delivery alone meets the target or whether an explicit last-frame notice is needed. See the [timing analysis](research/recovery-timing.md).
+The [recovery baseline](research/quic-recovery-baseline.md) supports relying on QUIC for submitted final updates. On a local drop before submission, the source must arrange a fresh IDR even during idle. No extra final-frame notice is sent.
+
+Allow two seconds for control negotiation, 150 ms to observe initial picture bytes after configuration, and 100 ms for a missing configuration. Keep the active configuration and one pending change. Once a picture starts, trigger recovery after 100 ms without progress or 250 ms total. Space requests by at least 75 ms and suppress retries during viable replacement progress. Allow three attempts and fail the session after 450 ms from the first request. The failure bound is distinct from the 250 ms recovery target.
 
 ## Bounded latency
 
@@ -208,7 +210,7 @@ Use the negotiated frame rate to convert [the buffer setting](#command-line-inte
 
 For the first 1440p60 iteration, target **256 MiB per application**. Count the Mac host’s unified memory once. For the Windows client, include system memory and dedicated GPU allocations in the same budget. Measure [steady use and recovery peaks](TESTING.md#latency-and-soak-test) before optimizing.
 
-Allocate buffers on demand and reuse them. A larger IDR can require more bytes per buffer. Keep queue depths bounded independently of available memory and release obsolete GOP resources promptly. Reserve enough capacity for recovery.
+Cap a compressed picture at 8 MiB, with 32 MiB of transport-owned picture storage per endpoint, including space for an 8 MiB replacement. Allow two concurrent GOP streams and two pending encoded pictures. Use 8 MiB per-stream and 24 MiB connection receive windows. QUIC and kernel buffers are separate. Allocate buffers on demand and reuse them. A larger IDR can require more bytes per buffer. Keep queue depths bounded independently of available memory and release obsolete GOP resources promptly. Reserve enough capacity for recovery.
 
 Treat the overall budget as a profiling target. Investigate overruns without terminating a healthy session solely for exceeding it. Enforce separate hard limits on frame size, queued bytes, concurrent work and stream counts before allocating resources. Define those limits in the relevant implementation specifications.
 
@@ -422,12 +424,6 @@ freeair/
 ## Open questions
 
 Resolve these in the relevant [step specifications](specs/README.md). The following proposals are unverified.
-
-### Before Milestone 1
-
-- Specify how enrollment is isolated from streaming, the local approval timeout, certificate validity and renewal, handling partial approvals, atomic pin storage and the bind default. Reject a second viewer.
-- Specify counter exhaustion and wait limits for a missing configuration. Evaluate an 8 MiB maximum picture, two concurrent GOP streams, two pending encoded pictures and two in-flight encoder submissions. Confirm byte budgets leave room for a replacement GOP.
-- Define stall and retry limits. Benchmark sustained 100 Mbps and large IDRs under loss. Measure queue delay, retransmissions and time to the first correct picture with [idle desktop tests](research/recovery-timing.md).
 
 ### Before Milestones 2 and 3
 

@@ -2,7 +2,7 @@
 
 The [architecture](../ARCHITECTURE.md) is the design reference. This directory holds approved implementation steps and preserves completed steps as history.
 
-[001 — QUIC recovery baseline](001-quic-recovery-baseline.md) has been measured. Use the [results](../research/quic-recovery-baseline.md) to draft `002-quic-transport.md` before implementing production transport. Review the [open questions](../ARCHITECTURE.md#before-milestone-1), [security requirements](../SECURITY.md), [network exposure](../NETWORKING.md) and [Milestone 1 tests](../TESTING.md#milestone-checklist).
+[001 — QUIC recovery baseline](001-quic-recovery-baseline.md) has been measured. The [results](../research/quic-recovery-baseline.md) informed [002 — QUIC transport](002-quic-transport.md), now [verified](../research/quic-transport-results.md). Review the [architecture](../ARCHITECTURE.md), [security requirements](../SECURITY.md), [network exposure](../NETWORKING.md) and [Milestone 1 tests](../TESTING.md#milestone-checklist).
 
 ## Writing step specifications
 

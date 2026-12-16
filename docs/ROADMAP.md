@@ -2,7 +2,9 @@
 
 ## Screen mirroring MVP
 
-Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each milestone needs an [approved implementation specification](specs/README.md) and must pass its checks before the next begins. No MVP milestone has been verified. Milestone 1 has a [measured QUIC recovery baseline](research/quic-recovery-baseline.md). Use the results to resolve the [Milestone 1 design questions](ARCHITECTURE.md#before-milestone-1) and review the transport specification before implementation.
+Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each milestone needs an [approved implementation specification](specs/README.md) and must pass its checks before the next begins.
+
+**Milestone 1 verified.** The [QUIC transport results](research/quic-transport-results.md) cover the [baseline loss cases](research/quic-recovery-baseline.md) on macOS, Linux and Windows. Next up is the Milestone 2 specification for macOS capture and hardware encoding.
 
 | Milestone | Verification target |
 | --- | --- |

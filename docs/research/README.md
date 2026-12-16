@@ -9,3 +9,5 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 [When should FreeAir give up on a picture?](recovery-timing.md) compares repair and refresh, including the case where the desktop goes idle after a lost update.
 
 [QUIC recovery baseline](quic-recovery-baseline.md) records the loopback measurements and timing recommendations for step 002.
+
+[QUIC transport results](quic-transport-results.md) replays the baseline loss cases against the step 002 code.
