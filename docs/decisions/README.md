@@ -19,3 +19,15 @@ Explicit [first-use enrollment](../ARCHITECTURE.md#device-trust) keeps private k
 ## Bound playback latency for desktop work
 
 The [playback policy](../ARCHITECTURE.md#playback-timing) trades a small delay for smoother scrolling. Releasing frames by time keeps a single keystroke visible even if no later frame arrives. Limiting queued work prevents a temporary hitch from adding permanent delay. Verify this in the [soak test](../TESTING.md#latency-and-soak-test).
+
+## Refresh by re-encoding the latest capture
+
+ScreenCaptureKit delivers nothing while the desktop is idle, so a flag applied to the next capture cannot produce a requested IDR. The host instead holds the latest complete capture buffer and re-encodes it as a forced IDR. This costs one capture surface, about 11 MiB at 1440p 10-bit, and keeps idle refreshes within the recovery budget. The [probe](../research/macos-capture-encode.md) measured about 12 ms per refresh with no capture stalls.
+
+## Use low-latency rate control
+
+VideoToolbox's low-latency mode halved the measured encode time at 1440p compared with standard real-time mode. In exchange, the host cannot confirm hardware use or peak data-rate limits from the session. Requiring the hardware encoder at session creation keeps the [hardware-only rule](../PROJECT.md#outside-the-mvp), and the bounded queues limit bursts. See the [macOS host design](../ARCHITECTURE.md#macos-host).
+
+## Keep VideoToolbox's colour conversion
+
+ScreenCaptureKit tags its BT.709 buffers with a `CGColorSpace`, while the encoder session sets BT.709 primaries, transfer function and matrix. VideoToolbox converts every frame between the two, which costs about 2.8 ms of the ~12 ms encode time at 1440p. Removing the attachment skips the conversion, but the encoded picture then comes out brighter than the screen. The host keeps the conversion for correct colour. A capture colour space and stream tags that agree might remove the cost later. See the [colour check](../research/macos-capture-encode.md#colour-check).

@@ -4,7 +4,7 @@
 
 Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each milestone needs an [approved implementation specification](specs/README.md) and must pass its checks before the next begins.
 
-**Milestone 1 verified.** The [QUIC transport results](research/quic-transport-results.md) cover the [baseline loss cases](research/quic-recovery-baseline.md) on macOS, Linux and Windows. Next up is the Milestone 2 specification for macOS capture and hardware encoding.
+**Milestones 1 and 2 verified.** The [QUIC transport results](research/quic-transport-results.md) cover the [baseline loss cases](research/quic-recovery-baseline.md) on macOS, Linux and Windows. The Mac host follows [spec 003](specs/003-macos-capture-encode.md) and passed its [hardware verification](research/macos-capture-encode.md#host-verification) on macOS 27 with an Apple M4: 60 fps capture at 1440p, HEVC Main10 recordings at native size, 1080p and 720p, idle refresh within 15 ms and about 10% of one core. Milestone 3, the Windows renderer, is next.
 
 | Milestone | Verification target |
 | --- | --- |

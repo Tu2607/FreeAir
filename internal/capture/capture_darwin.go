@@ -1,0 +1,161 @@
+package capture
+
+/*
+#cgo CFLAGS: -fobjc-arc
+#cgo LDFLAGS: -framework Foundation -framework CoreGraphics -framework CoreMedia -framework CoreVideo -framework ScreenCaptureKit -framework VideoToolbox
+#include "capture_darwin.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+	"unsafe"
+)
+
+func init() {
+	if C.FAEventCaptured != eventCaptured || C.FAEventRefresh != eventRefresh || C.FAEventEncoded != eventEncoded ||
+		C.FAActionNone != actionNone || C.FAActionSubmit != actionSubmit || C.FAActionSubmitIDR != actionSubmitIDR ||
+		C.FAStatusDropped != statusDropped || C.FAStatusNoData != statusNoData || C.FAStatusTooLarge != statusTooLarge {
+		panic("capture: capture_darwin.h constants do not match the Go constants")
+	}
+}
+
+// registry maps bridge handles to capturers. Unlike cgo.Handle, a lookup
+// after Close returns nil instead of panicking.
+var registry = struct {
+	sync.Mutex
+	next uintptr
+	m    map[uintptr]*Capturer
+}{m: make(map[uintptr]*Capturer)}
+
+func register(c *Capturer) uintptr {
+	registry.Lock()
+	defer registry.Unlock()
+	registry.next++
+	registry.m[registry.next] = c
+	return registry.next
+}
+
+func lookup(id C.uintptr_t) *Capturer {
+	registry.Lock()
+	defer registry.Unlock()
+	return registry.m[uintptr(id)]
+}
+
+func unregister(id uintptr) {
+	registry.Lock()
+	defer registry.Unlock()
+	delete(registry.m, id)
+}
+
+func checkAccess() error {
+	if C.faCheckAccess() == 0 {
+		return errors.New("capture: Screen Recording permission is required. Allow it for the terminal that runs FreeAir in " +
+			"System Settings > Privacy & Security > Screen & System Audio Recording, then restart the terminal")
+	}
+	return nil
+}
+
+// Displays lists the capturable displays with the main display first.
+func Displays() ([]Display, error) {
+	if err := checkAccess(); err != nil {
+		return nil, err
+	}
+	var out [C.FAMaxDisplays]C.FADisplay
+	var cerr [C.FAErrorLen]C.char
+	n := int(C.faDisplays(&out[0], C.FAMaxDisplays, &cerr[0]))
+	if n < 0 {
+		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
+	}
+	if n == 0 {
+		return nil, errors.New("capture: no displays found; a Mac without a monitor needs a connected display or an HDMI dummy plug")
+	}
+	ds := make([]Display, n)
+	for i := range ds {
+		d := out[i]
+		ds[i] = Display{Index: i, ID: uint32(d.id), Width: int(d.width), Height: int(d.height), Main: d.main != 0}
+	}
+	return ds, nil
+}
+
+// Start captures and encodes the selected display.
+func Start(o Options) (*Capturer, error) {
+	if err := o.validate(); err != nil {
+		return nil, err
+	}
+	ds, err := Displays()
+	if err != nil {
+		return nil, err
+	}
+	if o.Display >= len(ds) {
+		return nil, fmt.Errorf("capture: display %d not found; --list-displays shows %d display(s)", o.Display, len(ds))
+	}
+	d := ds[o.Display]
+	w, h, scale, err := outputSize(d.Width, d.Height, o.Height)
+	if err != nil {
+		return nil, err
+	}
+	n := &native{
+		refreshFn: func(p unsafe.Pointer) { C.faRefresh(p) },
+		stopFn:    func(p unsafe.Pointer) { C.faStop(p) },
+	}
+	c := newCapturer(w, h, n.refresh, nil)
+	id := register(c)
+	c.stop = func() {
+		n.stop()
+		unregister(id)
+	}
+	var scaled C.int32_t
+	if scale {
+		scaled = 1
+	}
+	var cerr [C.FAErrorLen]C.char
+	p := C.faStart(C.uintptr_t(id), C.uint32_t(d.ID), C.int32_t(w), C.int32_t(h), scaled, C.int32_t(o.FPS), C.int32_t(o.BitrateMbps), &cerr[0])
+	if p == nil {
+		unregister(id)
+		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
+	}
+	n.set(p)
+	return c, nil
+}
+
+//export faGoPace
+func faGoPace(id C.uintptr_t, event C.int) C.int {
+	c := lookup(id)
+	if c == nil {
+		return C.FAActionNone
+	}
+	return C.int(c.pace.handle(int(event)))
+}
+
+//export faGoEncoded
+func faGoEncoded(id C.uintptr_t, status C.int, data *C.uint8_t, size C.size_t, nalLen C.int, params **C.uint8_t, sizes *C.size_t, count C.int, pts C.int64_t, key C.int, encodeMicros C.int64_t) {
+	c := lookup(id)
+	if c == nil {
+		return
+	}
+	var sample []byte
+	if data != nil && size > 0 {
+		sample = unsafe.Slice((*byte)(unsafe.Pointer(data)), int(size))
+	}
+	var ps [][]byte
+	if count > 0 {
+		ptrs := unsafe.Slice(params, int(count))
+		lens := unsafe.Slice(sizes, int(count))
+		ps = make([][]byte, count)
+		for i := range ps {
+			ps[i] = unsafe.Slice((*byte)(unsafe.Pointer(ptrs[i])), int(lens[i]))
+		}
+	}
+	c.deliver(int(status), sample, int(nalLen), ps, int64(pts), key != 0, time.Duration(encodeMicros)*time.Microsecond)
+}
+
+//export faGoStopped
+func faGoStopped(id C.uintptr_t, message *C.char) {
+	if c := lookup(id); c != nil {
+		c.fail(errors.New("capture: " + C.GoString(message)))
+	}
+}

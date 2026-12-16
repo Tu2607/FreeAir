@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FreeAir motion source</title>
+<!-- Local 60 fps motion source for the capture probe. No network access.
+     Scrolling code-like text, a moving bar and a frame counter change every
+     display refresh. Click the page to pause; the last frame stays on screen. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e1e; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+<canvas id="c"></canvas>
+<script>
+  const c = document.getElementById('c');
+  const g = c.getContext('2d');
+  const words = 'func return if else for range err nil ctx select case chan struct defer go'.split(' ');
+  let frame = 0;
+  let running = true;
+  let windowStart = 0, windowFrames = 0, pageFPS = 0;
+
+  function resize() {
+    c.width = innerWidth * devicePixelRatio;
+    c.height = innerHeight * devicePixelRatio;
+  }
+
+  function line(n) {
+    let s = String(n).padStart(7) + '  ';
+    for (let i = 0; i < 10; i++) s += words[(n * 7 + i * 13) % words.length] + ' ';
+    return s;
+  }
+
+  function draw(t) {
+    if (!running) return;
+    windowFrames++;
+    if (!windowStart) windowStart = t;
+    if (t - windowStart >= 1000) {
+      pageFPS = windowFrames * 1000 / (t - windowStart);
+      windowStart = t;
+      windowFrames = 0;
+    }
+    const w = c.width, h = c.height, px = 15 * devicePixelRatio, lh = Math.round(px * 1.4);
+    g.fillStyle = '#1e1e1e';
+    g.fillRect(0, 0, w, h);
+    g.font = px + 'px Menlo, monospace';
+    g.fillStyle = '#d4d4d4';
+    for (let y = lh, n = frame; y < h; y += lh, n++) g.fillText(line(n), px, y);
+    g.fillStyle = '#e5c07b';
+    g.fillRect((frame * 6 * devicePixelRatio) % w, 0, 4 * devicePixelRatio, h);
+    g.font = 'bold ' + 5 * px + 'px Menlo, monospace';
+    g.fillStyle = '#61afef';
+    g.fillText(String(frame), w * 0.6, h * 0.5);
+    g.font = 'bold ' + 2 * px + 'px Menlo, monospace';
+    g.fillText('page ' + pageFPS.toFixed(1) + ' fps', w * 0.6, h * 0.5 + 3 * px);
+    frame++;
+    requestAnimationFrame(draw);
+  }
+
+  addEventListener('resize', resize);
+  c.addEventListener('click', () => {
+    running = !running;
+    if (running) {
+      windowStart = 0;
+      windowFrames = 0;
+      requestAnimationFrame(draw);
+    }
+  });
+  resize();
+  requestAnimationFrame(draw);
+</script>

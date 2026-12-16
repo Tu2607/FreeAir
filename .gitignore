@@ -7,4 +7,5 @@
 /freeair-client.exe
 *.test.exe
 *.h265
+/probe/
 .DS_Store

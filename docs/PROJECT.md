@@ -4,7 +4,7 @@ FreeAir will mirror one macOS display to one Windows x64 PC for coding and every
 
 ## MVP scope
 
-- Preserve native pixel dimensions up to 2560 × 1440. Prioritize crisp text, responsive typing and smooth scrolling at 60 fps during motion.
+- Preserve native pixel dimensions up to 2560 × 1440. Downscale to 1080p or 720p only when the user asks. Prioritize crisp text, responsive typing and smooth scrolling at 60 fps during motion.
 - Deliver the final change even when the desktop goes idle. Recover from temporary network hitches without accumulating delay over long sessions.
 - Use hardware encoding and decoding. Keep raw pixels on the GPU and avoid forced scaling on Windows.
 - Provide a CLI on each machine. Enroll one receiver and reconnect without repeated approval while the trusted identities remain valid.

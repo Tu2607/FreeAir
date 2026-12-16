@@ -1,0 +1,345 @@
+// Package capture records one Mac display as hardware-encoded HEVC Main10.
+package capture
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"freeair/pkg/proto"
+)
+
+// MaxWidth and MaxHeight bound every output, matching the pkg/proto
+// negotiation limits.
+const (
+	MaxWidth  = 2560
+	MaxHeight = 1440
+)
+
+const (
+	maxQueued = 2 // encoded frames waiting for the consumer
+	maxFree   = 4 // released payload buffers kept for reuse
+
+	// Encoder statuses besides VideoToolbox errors. The values match capture_darwin.h.
+	statusDropped  = 1 // the encoder skipped a frame
+	statusNoData   = 2 // an encoded sample had no readable data
+	statusTooLarge = 3 // an encoded sample exceeded proto.MaxPictureBytes
+)
+
+// ErrClosed is returned by Next after Close.
+var ErrClosed = errors.New("capture: closed")
+
+// Options selects the display and encoding settings. Height 0 keeps the
+// display's native pixels; 1080 and 720 request an explicit downscale.
+type Options struct {
+	Display     int
+	Height      int
+	FPS         int
+	BitrateMbps int
+}
+
+func (o Options) validate() error {
+	switch {
+	case o.Display < 0:
+		return errors.New("capture: display index must not be negative")
+	case o.Height != 0 && o.Height != 1080 && o.Height != 720:
+		return errors.New("capture: resolution must be native, 1080p or 720p")
+	case o.FPS < 1 || o.FPS > 60:
+		return errors.New("capture: fps must be between 1 and 60")
+	case o.BitrateMbps < 1 || o.BitrateMbps > 200:
+		return errors.New("capture: bitrate must be between 1 and 200 Mbps")
+	}
+	return nil
+}
+
+// Display is a capturable display. Index 0 is the main display. Width and
+// Height are physical pixels.
+type Display struct {
+	Index         int
+	ID            uint32
+	Width, Height int
+	Main          bool
+}
+
+// Frame is one encoded Annex B access unit. The consumer owns Payload until
+// it calls Release.
+type Frame struct {
+	Payload   []byte
+	PTSMicros uint64 // capture time relative to the first frame
+	IDR       bool   // starts with VPS, SPS and PPS
+	release   func()
+}
+
+// Release returns the payload buffer for reuse. It is safe to call more than
+// once and from any goroutine, and it never blocks.
+func (f Frame) Release() {
+	if f.release != nil {
+		f.release()
+	}
+}
+
+// Stats are cumulative counters since Start.
+type Stats struct {
+	Frames     uint64        // frames queued for the consumer
+	IDRs       uint64        // IDR frames among them
+	Bytes      uint64        // payload bytes among them
+	Drops      uint64        // frames skipped by the encoder or dropped for size or backpressure
+	EncodeTime time.Duration // total encoder time of the queued frames
+}
+
+// Capturer delivers encoded frames from one display. The platform bridge
+// feeds it through deliver and fail.
+type Capturer struct {
+	width, height int
+	refresh       func() // requests a forced IDR of the latest capture
+	stop          func() // stops the bridge; no callbacks after it returns
+
+	pace pacer // used only from the bridge's pipeline queue
+
+	frames      chan Frame
+	free        chan []byte
+	done        chan struct{}
+	needRefresh atomic.Bool
+	closeOnce   sync.Once
+
+	mu       sync.Mutex
+	err      error
+	closed   bool
+	broken   bool // drop dependent frames until the next IDR
+	havePTS  bool
+	basePTS  int64
+	lastPTS  int64
+	stats    Stats
+	doneSent bool
+}
+
+func newCapturer(width, height int, refresh, stop func()) *Capturer {
+	return &Capturer{
+		width: width, height: height, refresh: refresh, stop: stop,
+		frames: make(chan Frame, maxQueued),
+		free:   make(chan []byte, maxFree),
+		done:   make(chan struct{}),
+	}
+}
+
+// Size returns the encoded width and height.
+func (c *Capturer) Size() (width, height int) { return c.width, c.height }
+
+// Refresh asks for a forced IDR of the latest capture, even while the
+// desktop is idle. Requests coalesce while the encoder is busy.
+func (c *Capturer) Refresh() {
+	if c.refresh != nil {
+		c.refresh()
+	}
+}
+
+// Stats returns the cumulative counters.
+func (c *Capturer) Stats() Stats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
+
+// Next returns the next encoded frame. The first frame is an IDR. It returns
+// the capture error after a failure and ErrClosed after Close.
+func (c *Capturer) Next(ctx context.Context) (Frame, error) {
+	select {
+	case f := <-c.frames:
+		return c.took(f), nil
+	default:
+	}
+	select {
+	case f := <-c.frames:
+		return c.took(f), nil
+	case <-c.done:
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return Frame{}, c.err
+	case <-ctx.Done():
+		return Frame{}, ctx.Err()
+	}
+}
+
+// took runs a refresh deferred by an overflow once the queue has room.
+func (c *Capturer) took(f Frame) Frame {
+	if c.needRefresh.CompareAndSwap(true, false) {
+		c.Refresh()
+	}
+	return f
+}
+
+// Close stops capture and encoding and releases queued frames. Frames
+// already returned by Next stay valid until released.
+func (c *Capturer) Close() error {
+	c.closeOnce.Do(func() {
+		c.mu.Lock()
+		c.closed = true
+		c.finishLocked(ErrClosed)
+		c.mu.Unlock()
+		if c.stop != nil {
+			c.stop()
+		}
+		for {
+			select {
+			case f := <-c.frames:
+				f.Release()
+			default:
+				return
+			}
+		}
+	})
+	return nil
+}
+
+// fail records the first capture error and wakes Next.
+func (c *Capturer) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.finishLocked(err)
+}
+
+func (c *Capturer) finishLocked(err error) {
+	if !c.doneSent {
+		c.err, c.doneSent = err, true
+		close(c.done)
+	}
+}
+
+// deliver handles one encoder output. Status 0 carries a length-prefixed
+// sample that is valid only during the call. statusDropped and
+// statusTooLarge report a frame that will not be delivered; any other status
+// is an encoder error.
+func (c *Capturer) deliver(status int, sample []byte, nalLen int, params [][]byte, pts int64, key bool, encode time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.doneSent {
+		return
+	}
+	switch {
+	case status == statusDropped:
+		// The skipped frame may be a refresh or the last update before idle.
+		c.overflowLocked()
+		return
+	case status == statusTooLarge && key:
+		c.finishLocked(fmt.Errorf("capture: an IDR exceeds %d bytes; lower --bitrate", proto.MaxPictureBytes))
+		return
+	case status == statusTooLarge:
+		c.overflowLocked()
+		return
+	case status == statusNoData:
+		c.finishLocked(errors.New("capture: the encoder produced an unreadable sample"))
+		return
+	case status != 0:
+		c.finishLocked(fmt.Errorf("capture: encoder error (VideoToolbox status %d)", status))
+		return
+	}
+	if c.broken && !key {
+		c.stats.Drops++
+		return
+	}
+	var buf []byte
+	select {
+	case buf = <-c.free:
+	default:
+	}
+	out, err := appendAnnexB(buf, sample, nalLen, params)
+	switch {
+	case errors.Is(err, errTooLarge) && key:
+		c.finishLocked(fmt.Errorf("capture: an IDR exceeds %d bytes; lower --bitrate", proto.MaxPictureBytes))
+		return
+	case errors.Is(err, errTooLarge):
+		c.recycle(buf)
+		c.overflowLocked()
+		return
+	case err != nil:
+		c.finishLocked(err)
+		return
+	case key && !proto.IsGOPStart(out):
+		c.finishLocked(errors.New("capture: the encoder produced an IDR without parameter sets"))
+		return
+	case c.havePTS && pts <= c.lastPTS:
+		c.finishLocked(errors.New("capture: encoder timestamps did not increase"))
+		return
+	}
+	if !c.havePTS {
+		c.basePTS, c.havePTS = pts, true
+	}
+	c.lastPTS = pts
+	f := Frame{Payload: out, PTSMicros: uint64(pts - c.basePTS), IDR: key}
+	f.release = c.releaser(out)
+	select {
+	case c.frames <- f:
+		if key {
+			c.broken = false
+			c.stats.IDRs++
+		}
+		c.stats.Frames++
+		c.stats.Bytes += uint64(len(out))
+		c.stats.EncodeTime += encode
+	default:
+		c.recycle(out)
+		c.overflowLocked()
+	}
+}
+
+// overflowLocked handles a frame that will not reach the consumer. It drops
+// the chain until a forced IDR of the latest capture arrives. The refresh starts at once if the queue has room, otherwise as
+// soon as Next takes a frame.
+func (c *Capturer) overflowLocked() {
+	c.broken = true
+	c.stats.Drops++
+	c.needRefresh.Store(true)
+	if len(c.frames) < cap(c.frames) && c.needRefresh.CompareAndSwap(true, false) {
+		c.Refresh()
+	}
+}
+
+func (c *Capturer) releaser(b []byte) func() {
+	var released atomic.Bool
+	return func() {
+		if released.CompareAndSwap(false, true) {
+			c.recycle(b)
+		}
+	}
+}
+
+func (c *Capturer) recycle(b []byte) {
+	if b == nil {
+		return
+	}
+	select {
+	case c.free <- b[:0]:
+	default:
+	}
+}
+
+// outputSize returns the encoded size for a display with the given physical
+// pixel size. scale reports whether ScreenCaptureKit must scale the whole
+// display (scalesToFit). It never scales up and never exceeds the limits.
+func outputSize(width, height, target int) (w, h int, scale bool, err error) {
+	if width <= 0 || height <= 0 {
+		return 0, 0, false, fmt.Errorf("capture: invalid display size %dx%d", width, height)
+	}
+	if target == 0 || target == height {
+		if width > MaxWidth || height > MaxHeight {
+			hint := ""
+			if target == 0 {
+				hint = "; use --resolution 1080p or 720p"
+			}
+			return 0, 0, false, fmt.Errorf("capture: display is %dx%d, above the %dx%d limit%s", width, height, MaxWidth, MaxHeight, hint)
+		}
+		return width, height, false, nil
+	}
+	if target > height {
+		return 0, 0, false, fmt.Errorf("capture: display is %dx%d; FreeAir does not scale up to %dp", width, height, target)
+	}
+	w = 2 * int(math.Round(float64(width)*float64(target)/float64(height)/2))
+	if w > MaxWidth {
+		return 0, 0, false, fmt.Errorf("capture: %dp output of a %dx%d display is %d pixels wide, above the %d limit", target, width, height, w, MaxWidth)
+	}
+	return w, target, true, nil
+}

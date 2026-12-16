@@ -39,13 +39,22 @@ Implement and verify in strict sequential order. Do not move to the next milesto
   - Simulate decoder failure, a truncated stream, stalled refresh and a dropped final encoded update. Verify bounded retries, stream cancellation and cleanup. Verify legitimate idle periods do not cause repeated refreshes.
 
 ### Milestone 2: macOS Capture & Hardware Encode (`cmd/host` + `internal/capture`)
-- Implement `capture_darwin.h`, `capture_darwin.m`, `capture_darwin.go`, and `cmd/host/main.go`.
+- Implement [spec 003](specs/003-macos-capture-encode.md).
 - **Verification (on macOS):**
-  - `go build -o freeair-host ./cmd/host` succeeds with zero clang/cgo warnings.
-  - Running `./freeair-host --dump-h265 test.h265 --fps 60 --bitrate 100` for 5 seconds produces a valid Annex-B HEVC stream playable in VLC / `ffplay` and confirmed by `ffprobe` as 10-bit HEVC with exact native display resolution and no B-frames (`has_b_frames=0`).
-  - Request a fresh IDR while the picture is static. Verify parameter sets and an independently decodable picture without mouse or keyboard input.
-  - Confirm hardware encoder usage (low CPU usage, under 10% total CPU at 1440p60).
-
+  - `go build -o freeair-host ./cmd/host` succeeds with zero clang/cgo warnings. `go vet ./...`, `go test -race ./...` and the Windows cross-build still pass.
+  - Allow Screen Recording for the terminal, keep the desktop still and run the hardware tests. `TestIdleRefresh` requests three IDRs while the picture is static and requires each within 100 ms, without mouse or keyboard input.
+    ```sh
+    FREEAIR_CAPTURE=1 go test -count=1 -v ./internal/capture
+    ```
+    Then open [motion.html](../tools/capture-probe/motion.html) in a large Safari window and rerun `-run TestKeyframeInterval` to check an IDR about every 5 s during motion.
+  - Record 5 s with `./freeair-host --dump-h265 test.h265 --duration 5s` and check it:
+    ```sh
+    ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,pix_fmt,width,height,has_b_frames,color_primaries,color_transfer,color_space,color_range test.h265
+    ffprobe -v error -show_entries frame=pict_type,key_frame -of csv test.h265 | sort | uniq -c
+    ```
+    Expect `hevc`, `Main 10`, `yuv420p10le`, the exact native display size, `has_b_frames=0`, BT.709 `tv` range and only `I` and `P` frames. The recording plays in `ffplay`.
+  - Repeat with `--resolution 1080p` and `720p`. Check the dimensions and that `ffplay` shows the whole desktop.
+  - Confirm hardware encoding: `freeair-host` stays under 25% of one core in `top` (%CPU, where 100% is one core) at 1440p60 during continuous motion, sampled with `top -l 30 -s 1 -pid <pid>` while recording. The system's encoder and capture processes are not counted. Record the host's statistics, including 60 fps capture, and its peak memory.
 ### Milestone 3: Windows Native Renderer DLL (`native/win_renderer`)
 - Implement `CMakeLists.txt`, `renderer_api.h`, `d3d11_presenter.*`, `hw_decoder.*`, and `renderer_api.cpp`.
 - Add a tiny C++ standalone smoke test executable (`renderer_smoke.exe`) that reads a local `.h265` file (from Milestone 2) and feeds complete Annex-B pictures into the renderer.

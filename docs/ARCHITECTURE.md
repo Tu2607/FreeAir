@@ -12,7 +12,7 @@ This document defines the planned MVP. The [project scope](PROJECT.md), [securit
 
 ## Data flow
 
-The reference workload is coding at 2560 × 1440, 60 fps during motion and a target average bitrate of 100 Mbps. Start with hardware HEVC Main10, 10-bit 4:2:0 and no B-frames. Preserve native pixel dimensions within the resolution ceiling. Evaluate optional formats separately.
+The reference workload is coding at 2560 × 1440, 60 fps during motion and a target average bitrate of 100 Mbps. Start with hardware HEVC Main10, 10-bit 4:2:0 and no B-frames. Preserve native pixel dimensions within the resolution ceiling unless the user explicitly selects a 1080p or 720p output. Evaluate optional formats separately.
 
 1. On macOS, ScreenCaptureKit supplies display buffers to VideoToolbox through an Objective-C bridge. Only compressed video crosses into Go.
 2. The Windows client connects to the Mac over [QUIC](NETWORKING.md). After mutual authentication, the client opens one bidirectional control stream. After negotiation the Mac opens a reliable unidirectional stream for each group of pictures (GOP).
@@ -50,16 +50,16 @@ These are planned commands. The example uses a private Mac address on the select
 After enrollment, run the normal streaming commands without `--pair`.
 
 ### Host (`freeair-host`)
+
+Milestone 2 records locally. `--listen`, pairing and streaming arrive in Milestone 4.
+
 ```text
-freeair-host \
-  --listen 192.168.1.50:50000 \
-  --display 0 \
-  --fps 60 \
-  --bitrate 100 \
-  --codec hevc \
-  --chroma 420-10bit \
-  --dump-h265 ""         # Optional: write raw Annex-B file locally for Milestone 2 verification
+freeair-host --dump-h265 test.h265 [--display 0] [--resolution native|1080p|720p] \
+             [--fps 60] [--bitrate 100] [--duration 5s]
+freeair-host --list-displays
 ```
+
+`--dump-h265` creates a new owner-only file and never overwrites one. `--fps` accepts 1–60 and `--bitrate` 1–200 Mbps. `--duration 0` records until Ctrl-C. Statistics print once a second.
 
 ### Client (`freeair-client`)
 ```text
@@ -195,7 +195,7 @@ Limit the bytes, work and age of pending updates across capture, encoding, trans
 
 Target under 50 ms glass-to-glass on a healthy wired gigabit LAN with one frame of playback delay. Under 16 ms is a stretch goal only with intentional buffering disabled.
 
-The initial 60 fps planning budget is approximately 49.3 ms across capture (5 ms), encode (5 ms), network (3 ms), playback delay (16.67 ms), decode (3 ms) and presentation (16.67 ms). These estimates guide profiling. Verify the full path with [glass-to-glass measurements](TESTING.md#latency-and-soak-test).
+The initial 60 fps planning budget is approximately 49.3 ms across capture (5 ms), encode (5 ms), network (3 ms), playback delay (16.67 ms), decode (3 ms) and presentation (16.67 ms). These estimates guide profiling. On the test Mac, low-latency HEVC encoding at 1440p averaged about 12 ms in the [capture probe](research/macos-capture-encode.md), so revisit the encode estimate after profiling the host. Verify the full path with [glass-to-glass measurements](TESTING.md#latency-and-soak-test).
 
 ## Playback timing
 
@@ -216,71 +216,31 @@ Treat the overall budget as a profiling target. Investigate overruns without ter
 
 ## macOS host
 
-The following platform details are implementation candidates for Milestone 2. Verify SDK support and the actual negotiated format on hardware. Reject unsupported dimensions before capture. The first iteration excludes 4K. H.264 and 4:4:4 are optional investigations. Never silently switch to software.
+Milestone 2 implements this design in `internal/capture` following [spec 003](specs/003-macos-capture-encode.md). The [probe results](research/macos-capture-encode.md) record the measurements behind it. It has been tested only on macOS 27 with an Apple M4.
 
-### Cgo & Framework Directives
+### Capture
 
-In `internal/capture/capture_darwin.go`:
-```go
-/*
-#cgo CFLAGS: -x objective-c -fobjc-arc -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Foundation -framework ScreenCaptureKit -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreGraphics
-#include "capture_darwin.h"
-*/
-import "C"
-```
+- Display index 0 is the main display. Other displays follow in ScreenCaptureKit order.
+- The default output uses the display's physical pixels from `CGDisplayCopyDisplayMode` with `scalesToFit` off, up to 2560 × 1440. An explicit 1080p or 720p output keeps the aspect ratio, rounds the width to an even number and turns `scalesToFit` on so the whole display is scaled on the GPU. No output may exceed 2560 × 1440. The host never scales up and never scales down unless asked.
+- `SCStreamConfiguration` uses `x420` (10-bit 4:2:0 video range), the BT.709 matrix and colour space, a queue depth of 4 and a visible cursor. The minimum frame interval is three quarters of the frame period, because exactly one period dropped about two frames a second at 60 Hz. The captured buffers keep their BT.709 `CGColorSpace` attachment. VideoToolbox converts every frame because of it, which costs about 2.8 ms of encode time at 1440p, but without the conversion the encoded picture is brighter than the screen ([colour transfer](research/macos-capture-encode.md#colour-transfer-and-encoder-settings)).
+- Only frames with status `Complete` are used. The host holds the latest one for refreshes.
 
-### ScreenCaptureKit Configuration (`capture_darwin.m`)
+### Encoding
 
-1. Enumerate displays with `[SCShareableContent getShareableContentWithCompletionHandler:]`. Select the display matching `--display` index (default `0`, main display).
-2. Read the display's native pixel dimensions (`CGDisplayModeGetPixelWidth` / `CGDisplayModeGetPixelHeight` from `CGDisplayCopyDisplayMode(display.displayID)`) so Retina/HiDPI displays capture at true 1:1 physical pixels unless `--width` and `--height` explicitly override them.
-3. Configure `SCStreamConfiguration`:
-   - `width` / `height`: target pixel dimensions.
-   - `scalesToFit = NO`.
-   - `minimumFrameInterval = CMTimeMake(1, fps)`.
-   - `queueDepth = 3` (keeps latency low while avoiding capture starvation).
-   - `showsCursor = YES`.
-   - `pixelFormat`:
-     - `kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange` for `420-10bit` (default).
-     - `kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange` for `420-8bit`.
-     - `kCVPixelFormatType_32BGRA` for `444` probe mode.
-   - `colorSpaceName = kCGColorSpaceITUR_709`.
-4. Attach `SCStreamOutput` on a dedicated serial dispatch queue (`DISPATCH_QUEUE_SERIAL` with `QOS_CLASS_USER_INTERACTIVE`).
-5. **Filter idle/empty frames:** Check `SCStreamFrameInfoStatus` in the sample buffer attachments; ignore frames where status is not `SCFrameStatusComplete`.
+- One `VTCompressionSession` encodes HEVC with `RequireHardwareAcceleratedVideoEncoder` and `EnableLowLatencyRateControl`. It uses Main10 at automatic level, real-time mode, no frame reordering, the expected frame rate, the average bitrate and BT.709 primaries, transfer function and matrix. Low-latency mode rejects `AllowOpenGOP`, `PrioritizeEncodingSpeedOverQuality` and `MaxFrameDelayCount`, and `DataRateLimits` can't be confirmed in it, so none of them is set.
+- The encoder inserts an IDR every 5 s during motion. A refresh re-encodes the held capture as a forced IDR with the current host time, so an idle desktop can be refreshed without new input and needs no periodic refresh.
 
-### VideoToolbox Zero-Copy Encoding
+### Hand-off to Go
 
-1. Create `VTCompressionSessionRef` with `kCMVideoCodecType_HEVC` (or `kCMVideoCodecType_H264` if `--codec=h264`).
-2. Encoder specification dictionary:
-   - `kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder = kCFBooleanTrue` (unless `--allow-sw` is set).
-   - `kVTVideoEncoderSpecification_EnableLowLatencyRateControl = kCFBooleanTrue`.
-3. Session properties (set before `VTCompressionSessionPrepareToEncodeFrames`):
-   - `kVTCompressionPropertyKey_RealTime = kCFBooleanTrue`
-   - `kVTCompressionPropertyKey_AllowFrameReordering = kCFBooleanFalse` (zero B-frames)
-   - `kVTCompressionPropertyKey_ExpectedFrameRate = fps`
-   - `kVTCompressionPropertyKey_AverageBitRate = bitrateMbps * 1_000_000`
-   - `kVTCompressionPropertyKey_DataRateLimits = @[ @(bitrateBytesPerSec * 1.5), @(1.0) ]`
-   - `kVTCompressionPropertyKey_MaxKeyFrameInterval = fps * 5` (5-second GOP; client requests IDR on loss)
-   - `kVTCompressionPropertyKey_ProfileLevel`:
-     - If `chroma == "444"`: probe for a supported hardware profile. If session creation returns an error on the host's Apple Silicon chip, log a clear warning and fall back cleanly to `kVTProfileLevel_HEVC_Main10_AutoLevel`.
-     - If `chroma == "420-10bit"`: `kVTProfileLevel_HEVC_Main10_AutoLevel`.
-     - If `chroma == "420-8bit"`: `kVTProfileLevel_HEVC_Main_AutoLevel`.
-4. **Zero-copy encode call inside `stream:didOutputSampleBuffer:ofType:`:**
-   - Extract `CVImageBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)`.
-   - Extract `CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)`.
-   - Check an atomic `forceIDR` flag (set by Go when `REQUEST_IDR` arrives). If set, pass `@{ (__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES }` as `frameProperties` and atomically clear the flag. Verify the output is an IDR with parameter sets before starting the new stream.
-   - If the desktop is idle, service refresh requests without waiting for new input. Validate an on-demand capture or re-encode path in Milestone 2. Stop refreshing when sharing ends or capture permission is lost.
-   - Call `VTCompressionSessionEncodeFrame(session, pixelBuffer, pts, kCMTimeInvalid, frameProperties, NULL, NULL)`.
-5. **Annex-B Conversion & Go Callback:**
-   - Inside the `VTCompressionOutputCallback`, check `kCMSampleAttachmentKey_NotSync` to determine `isKeyframe`.
-   - Maintain a reusable `NSMutableData` scratch buffer on the encoder context to avoid per-frame heap churn.
-   - If `isKeyframe`: extract HEVC parameter sets (`VPS`, `SPS`, `PPS` via `CMVideoFormatDescriptionGetHEVCParameterSetAtIndex`, or `SPS`/`PPS` for H.264) and write each prefixed with the 4-byte Annex-B start code `00 00 00 01`.
-   - Read the HVCC/AVCC length-prefixed NAL units from `CMSampleBufferGetDataBuffer(sampleBuffer)` (`CMBlockBufferGetDataPointer`), replacing each 4-byte big-endian NAL length prefix with `00 00 00 01`.
-   - Call `goOnEncodedFrame(ctxID, bytesPtr, bytesLen, ptsMicros, isKeyframe)` exported from `capture_darwin.go`. Go copies only compressed bytes into an owned buffer and enqueues it to a bounded GOP sender queue. If congestion forces an encoded reference to be dropped, stop the broken chain and produce a fresh IDR. Never silently drop the last desktop update.
+- One serial dispatch queue carries capture, refresh and encoder-completion events. A portable Go pacer decides each submission: at most two frames are in the encoder, and only the newest capture waits for a slot.
+- The VideoToolbox callback passes the length-prefixed sample to Go while it is still valid. Go converts it to Annex B in one copy into a pooled buffer, puts the VPS, SPS and PPS in front of every IDR, checks every length and rejects pictures over 8 MiB.
+- At most two encoded frames wait for the consumer. On overflow, or when VideoToolbox skips a frame, the host drops the frame and the dependent frames after it, then requests a refresh as soon as the queue has room. Timestamps are microseconds since the first frame and strictly increase.
 
-### Permissions & Headless Mac Handling
-- On startup, check `CGPreflightScreenCaptureAccess()`; if false, call `CGRequestScreenCaptureAccess()` and exit with an actionable message telling the user to enable Screen Recording permission in **System Settings → Privacy & Security → Screen & System Audio Recording**.
-- If the Mac has no physical monitor attached (e.g., behind an HDMI switcher), `SCShareableContent` may return zero displays unless an HDMI EDID dummy plug or virtual display is active. Return a descriptive startup error if `displays.count == 0`.
+### Permissions and failures
+
+- Screen Recording permission belongs to the terminal app that runs the host. Without it the host asks macOS to prompt and exits with instructions.
+- Before capture starts, the host reports a clear error when there is no display (a headless Mac needs a display or an HDMI dummy plug), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
+- If capture stops because of a display change, sleep, lock or lost permission, the host stops with an error and releases its resources.
 
 ## Windows client
 
@@ -394,10 +354,12 @@ freeair/
 │       └── control.go              # Length-prefixed JSON control message types & stream codec
 ├── internal/
 │   ├── capture/
-│   │   ├── capture.go              # Platform-agnostic Go types & FrameCallback interface
-│   │   ├── capture_darwin.go       # cgo wrapper + exported Go callback
-│   │   ├── capture_darwin.h        # C interface for Objective-C capture/encode shim
-│   │   ├── capture_darwin.m        # ScreenCaptureKit + VideoToolbox zero-copy implementation
+│   │   ├── capture.go              # Options, frames, output size and the bounded output queue
+│   │   ├── annexb.go               # Single-copy length-prefixed → Annex B conversion
+│   │   ├── pacer.go                # Portable encoder submission policy
+│   │   ├── capture_darwin.go       # cgo wrapper + exported Go callbacks
+│   │   ├── capture_darwin.h        # C interface for the Objective-C bridge
+│   │   ├── capture_darwin.m        # ScreenCaptureKit + VideoToolbox bridge
 │   │   └── capture_stub.go         # Build-tagged stub for non-darwin builds (`!darwin`)
 │   ├── transport/
 │   │   ├── quic_config.go          # Persistent Ed25519 identities and mTLS, ALPN, 8MB UDP socket config
@@ -427,7 +389,7 @@ Resolve these in the relevant [step specifications](specs/README.md). The follow
 
 ### Before Milestones 2 and 3
 
-- **Verify format support.** Start with HEVC Main10 4:2:0 on a known Mac and GPU. The [host](#macos-host) mentions H.264 but lists HEVC profiles only. The [renderer](#windows-renderer) describes NV12 and P010 without a 4:4:4 presentation path. Specify which combinations both ends accept, report the actual format after fallback and reject unsupported combinations before capture.
+- **Verify format support.** The [host](#macos-host) produces only HEVC Main10 4:2:0, confirmed with `ffprobe` on the test Mac. The [renderer](#windows-renderer) must accept it as P010. H.264 and 4:4:4 remain optional investigations. Reject unsupported combinations before capture.
 - **Define ownership across the DLL boundary.** The [client](#windows-client) queues frames across GOP transitions. Choose one buffer lifetime and serialize resize, presentation and shutdown. For a simple first implementation, copy compressed bytes into a decoder-owned packet with zeroed [FFmpeg input padding](https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html). Keep decoded pixels on the GPU. Test buffer reuse during slow rendering and window closure during resize.
 
 ### Before Milestone 4

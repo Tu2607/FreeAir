@@ -144,6 +144,18 @@ func TestIsIDRAndGOPStart(t *testing.T) {
 	}
 }
 
+func TestTemporalLayerSlices(t *testing.T) {
+	// VideoToolbox's low-latency mode can place dependent slices in temporal
+	// layers above 0. The receiver must accept them as non-IDR pictures.
+	trail := []byte{0, 0, 0, 1, 1 << 1, 2, 0xd0}
+	if !validNALs(trail, func(byte) bool { return true }) {
+		t.Fatal("temporal layer 1 slice rejected")
+	}
+	if IsIDR(trail) || IsGOPStart(trail) {
+		t.Fatal("temporal layer slice reported as an IDR")
+	}
+}
+
 func FuzzAccessUnit(f *testing.F) {
 	f.Add([]byte{0, 0, 0, 1, 32 << 1, 1, 0, 0, 1, 33 << 1, 1, 0, 0, 1, 34 << 1, 1, 0, 0, 1, 19 << 1, 1})
 	f.Add([]byte{0, 0, 1})
