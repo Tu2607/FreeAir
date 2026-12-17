@@ -9,3 +9,4 @@
 *.h265
 /probe/
 .DS_Store
+*.yuv

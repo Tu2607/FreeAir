@@ -30,7 +30,7 @@ func run() error {
 	resolution := flag.String("resolution", "native", "output size: native, 1080p or 720p")
 	fps := flag.Int("fps", 60, "capture frame rate, 1-60")
 	bitrate := flag.Int("bitrate", 100, "average bitrate in Mbps, 1-200")
-	duration := flag.Duration("duration", 0, "stop after this long; 0 runs until Ctrl-C")
+	duration := flag.Duration("duration", 0, "record for this long from the first frame; 0 runs until Ctrl-C")
 	list := flag.Bool("list-displays", false, "list displays and exit")
 	flag.Parse()
 	if flag.NArg() > 0 {
@@ -52,11 +52,6 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *duration > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, *duration)
-		defer cancel()
-	}
 
 	// Create the file first so an existing recording is never overwritten
 	// and no capture starts without somewhere to write.
@@ -79,7 +74,7 @@ func run() error {
 		defer close(statsDone)
 		reportStats(statsCtx, c, os.Stderr)
 	}()
-	frames, bytes, recErr := record(ctx, c, f)
+	frames, bytes, recErr := record(ctx, c.Next, f, *duration)
 	stopStats()
 	<-statsDone
 	c.Close()
@@ -120,16 +115,21 @@ func listDisplays(w io.Writer) error {
 
 // record writes frames until the context ends or capture fails. It returns
 // the frames and bytes written.
-func record(ctx context.Context, c *capture.Capturer, f io.Writer) (frames, bytes int, err error) {
+func record(ctx context.Context, next func(context.Context) (capture.Frame, error), f io.Writer, duration time.Duration) (frames, bytes int, err error) {
 	w := bufio.NewWriterSize(f, 1<<20)
 	for {
-		fr, err := c.Next(ctx)
+		fr, err := next(ctx)
 		if err != nil {
 			flushErr := w.Flush()
 			if ctx.Err() != nil {
 				return frames, bytes, flushErr
 			}
 			return frames, bytes, err
+		}
+		if frames == 0 && duration > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, duration)
+			defer cancel()
 		}
 		n, err := w.Write(fr.Payload)
 		fr.Release()

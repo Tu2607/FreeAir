@@ -96,7 +96,7 @@ type Stats struct {
 type Capturer struct {
 	width, height int
 	refresh       func() // requests a forced IDR of the latest capture
-	stop          func() // stops the bridge; no callbacks after it returns
+	stop          func() // stops the bridge and unregisters callbacks
 
 	pace pacer // used only from the bridge's pipeline queue
 
@@ -108,7 +108,7 @@ type Capturer struct {
 
 	mu       sync.Mutex
 	err      error
-	closed   bool
+	startup  *time.Timer
 	broken   bool // drop dependent frames until the next IDR
 	havePTS  bool
 	basePTS  int64
@@ -124,6 +124,23 @@ func newCapturer(width, height int, refresh, stop func()) *Capturer {
 		free:   make(chan []byte, maxFree),
 		done:   make(chan struct{}),
 	}
+}
+
+// watchStartup bounds the wait for usable output even if the platform never
+// reports startup completion. A frame or failure may already have arrived.
+func (c *Capturer) watchStartup() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.havePTS || c.doneSent {
+		return
+	}
+	c.startup = time.AfterFunc(10*time.Second, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.havePTS {
+			c.finishLocked(errors.New("capture: no encoded frame within 10 s of requesting capture"))
+		}
+	})
 }
 
 // Size returns the encoded width and height.
@@ -146,7 +163,11 @@ func (c *Capturer) Stats() Stats {
 
 // Next returns the next encoded frame. The first frame is an IDR. It returns
 // the capture error after a failure and ErrClosed after Close.
+// An already cancelled context leaves queued frames for a later read or Close.
 func (c *Capturer) Next(ctx context.Context) (Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return Frame{}, err
+	}
 	select {
 	case f := <-c.frames:
 		return c.took(f), nil
@@ -177,7 +198,6 @@ func (c *Capturer) took(f Frame) Frame {
 func (c *Capturer) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
-		c.closed = true
 		c.finishLocked(ErrClosed)
 		c.mu.Unlock()
 		if c.stop != nil {
@@ -204,6 +224,9 @@ func (c *Capturer) fail(err error) {
 
 func (c *Capturer) finishLocked(err error) {
 	if !c.doneSent {
+		if c.startup != nil {
+			c.startup.Stop()
+		}
 		c.err, c.doneSent = err, true
 		close(c.done)
 	}
@@ -261,12 +284,20 @@ func (c *Capturer) deliver(status int, sample []byte, nalLen int, params [][]byt
 	case key && !proto.IsGOPStart(out):
 		c.finishLocked(errors.New("capture: the encoder produced an IDR without parameter sets"))
 		return
+	case !c.havePTS && !key:
+		// No reference exists yet. Request an IDR even if capture goes idle.
+		c.recycle(out)
+		c.overflowLocked()
+		return
 	case c.havePTS && pts <= c.lastPTS:
 		c.finishLocked(errors.New("capture: encoder timestamps did not increase"))
 		return
 	}
 	if !c.havePTS {
 		c.basePTS, c.havePTS = pts, true
+		if c.startup != nil {
+			c.startup.Stop()
+		}
 	}
 	c.lastPTS = pts
 	f := Frame{Payload: out, PTSMicros: uint64(pts - c.basePTS), IDR: key}

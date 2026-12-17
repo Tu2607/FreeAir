@@ -113,6 +113,14 @@ Each recording ran for 5 s, one after another, with the motion page animating.
 - **Encode time is unchanged from the probe.** The host's 11.6–12.9 ms matches the probe's 12.3 ms average in low-latency mode. It is stable and leaves room for 60 fps, but it exceeds the 5 ms encode estimate in the [latency budget](../ARCHITECTURE.md#bounded-latency). Its effect on glass-to-glass latency is measured in Milestone 4.
 - **Memory may be undercounted.** `top` reports 33–34 MB against the 256 MiB [memory budget](../ARCHITECTURE.md#memory-budget). Capture and encoder surfaces are IOSurfaces shared with the system and may not be fully counted; the held capture alone is about 11 MiB at 1440p 10-bit. The peak covers the sampled seconds only.
 
+### Post-review verification (2026-12-17)
+
+The user repeated the hardware checks after the startup, cancellation, first-IDR and duration changes.
+
+- On a mostly still desktop with a different background, the host encoded 53 frames in 5 s with one IDR, zero drops and a 14.4 ms average encode time. Three idle refreshes returned 265,940-byte IDRs in 14.4, 13.9 and 13.6 ms. The motion-only keyframe interval test skipped during this run.
+- A 5 s native recording during motion produced 302 frames with zero drops. The duration now starts at the first encoded frame. `ffprobe` counted 2 I-frames and 300 P-frames. The user also confirmed Ctrl-C cancellation by visual inspection.
+- Immediate close and close with frames in flight each passed 20 consecutive runs (40 tests in 3.680 s). These runs exercised normal hardware timing. They did not deliberately delay the ScreenCaptureKit startup callback past the timeout.
+
 ### CPU profile
 
 `sample <pid> 10` profiled the host for 10 s during a 30 s recording at 1440p60 with the motion page animating, about 7 s after launch. `sample` records every thread's stack about every 1.7 ms (5,900 snapshots), whether the thread is running or waiting, so the counts below are snapshots with a thread running code, not measured CPU time. The report lists a physical footprint of 43.3 MB (peak 43.6 MB) for this run.

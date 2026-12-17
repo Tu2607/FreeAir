@@ -59,7 +59,7 @@ freeair-host --dump-h265 test.h265 [--display 0] [--resolution native|1080p|720p
 freeair-host --list-displays
 ```
 
-`--dump-h265` creates a new owner-only file and never overwrites one. `--fps` accepts 1–60 and `--bitrate` 1–200 Mbps. `--duration 0` records until Ctrl-C. Statistics print once a second.
+`--dump-h265` creates a new owner-only file and never overwrites one. `--fps` accepts 1–60 and `--bitrate` 1–200 Mbps. The recording duration starts when the recorder receives the first encoded frame and includes idle time. `--duration 0` records until Ctrl-C. Statistics print once a second.
 
 ### Client (`freeair-client`)
 ```text
@@ -240,6 +240,7 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 - Screen Recording permission belongs to the terminal app that runs the host. Without it the host asks macOS to prompt and exits with instructions.
 - Before capture starts, the host reports a clear error when there is no display (a headless Mac needs a display or an HDMI dummy plug), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
+- After display and encoder setup, `Start` requests capture asynchronously. `Next` reports a startup error if ScreenCaptureKit fails or no encoded frame arrives within 10 seconds. Callers must close the capturer even during startup. If startup succeeds after shutdown, the completion handler stops the stream.
 - If capture stops because of a display change, sleep, lock or lost permission, the host stops with an error and releases its resources.
 
 ## Windows client

@@ -81,7 +81,8 @@ func Displays() ([]Display, error) {
 	return ds, nil
 }
 
-// Start captures and encodes the selected display.
+// Start prepares the encoder and requests capture of the selected display.
+// Next reports asynchronous startup errors. Always Close a returned capturer.
 func Start(o Options) (*Capturer, error) {
 	if err := o.validate(); err != nil {
 		return nil, err
@@ -119,6 +120,7 @@ func Start(o Options) (*Capturer, error) {
 		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
 	}
 	n.set(p)
+	c.watchStartup()
 	return c, nil
 }
 

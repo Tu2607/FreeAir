@@ -148,14 +148,9 @@ func TestIdleRefresh(t *testing.T) {
 
 // drain releases frames already queued by unrelated screen changes.
 func drain(c *Capturer) {
-	done, cancel := context.WithCancel(context.Background())
-	cancel()
-	for {
-		f, err := c.Next(done)
-		if err != nil {
-			return
-		}
-		f.Release()
+	// This test is the only reader. Leave new arrivals for the refresh check.
+	for range len(c.frames) {
+		c.took(<-c.frames).Release()
 	}
 }
 
@@ -206,4 +201,13 @@ func TestCloseWithFramesInFlight(t *testing.T) {
 		t.Fatalf("Next after Close: %v", err)
 	}
 	c.Close()
+}
+
+func TestCloseImmediatelyAfterStart(t *testing.T) {
+	requireCapture(t)
+	c := startCapture(t)
+	c.Close()
+	if _, err := c.Next(t.Context()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("Next after immediate Close: %v", err)
+	}
 }

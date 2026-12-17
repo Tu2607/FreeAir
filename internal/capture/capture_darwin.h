@@ -34,7 +34,7 @@ int faCheckAccess(void);
 // or -1 with err set.
 int faDisplays(FADisplay *out, int max, char *err);
 
-// faStart starts encoding and capture. It returns an opaque capture, or NULL
+// faStart prepares encoding and requests asynchronous capture. It returns an opaque capture, or NULL
 // with err set. Callbacks into Go identify the capture by handle.
 void *faStart(uintptr_t handle, uint32_t displayID, int32_t width, int32_t height, int32_t scale, int32_t fps,
               int32_t bitrateMbps, char *err);
@@ -42,6 +42,6 @@ void *faStart(uintptr_t handle, uint32_t displayID, int32_t width, int32_t heigh
 // faRefresh asks for a forced IDR of the latest capture.
 void faRefresh(void *capture);
 
-// faStop stops capture and encoding and frees the capture. No callbacks for
-// it run after faStop returns.
+// faStop stops capture and encoding and frees the capture. Late startup
+// completion only stops the stream.
 void faStop(void *capture);

@@ -90,6 +90,7 @@ int faDisplays(FADisplay *out, int max, char *err) {
     int64_t latestPTS;
     int64_t lastSubmitted;
     BOOL submitted;
+    BOOL started;
     BOOL stopped;
 }
 - (void)apply:(int)action;
@@ -294,18 +295,25 @@ static NSString *startStream(FACapture *c, SCDisplay *display, int32_t width, in
     if (![c->stream addStreamOutput:c type:SCStreamOutputTypeScreen sampleHandlerQueue:c->queue error:&error]) {
         return [NSString stringWithFormat:@"add the capture output: %@", error.localizedDescription];
     }
-    __block NSError *startError = nil;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [c->stream startCaptureWithCompletionHandler:^(NSError *e) {
-      startError = e;
-      dispatch_semaphore_signal(done);
+    // Serialize startup completion with shutdown. A late success must stop
+    // the stream without accessing the encoder or calling back into Go.
+    __weak SCStream *requested = c->stream;
+    [c->stream startCaptureWithCompletionHandler:^(NSError *error) {
+      SCStream *stream = requested;
+      dispatch_async(c->queue, ^{
+        if (c->stopped) {
+            if (!error) {
+                [stream stopCaptureWithCompletionHandler:nil];
+            }
+        } else if (error) {
+            c->stopped = YES;
+            NSString *message = [NSString stringWithFormat:@"start capture: %@", error.localizedDescription];
+            faGoStopped(c->handle, (char *)message.UTF8String);
+        } else {
+            c->started = YES;
+        }
+      });
     }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
-        return @"capture did not start within 10 s";
-    }
-    if (startError) {
-        return [NSString stringWithFormat:@"start capture: %@", startError.localizedDescription];
-    }
     return nil;
 }
 
@@ -362,15 +370,19 @@ void faStop(void *capture) {
     @autoreleasepool {
         FACapture *c = (__bridge_transfer FACapture *)capture;
         atomic_store(&c->stopping, true);
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        [c->stream stopCaptureWithCompletionHandler:^(NSError *e) {
-          (void)e;
-          dispatch_semaphore_signal(done);
-        }];
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        __block BOOL started;
         dispatch_sync(c->queue, ^{
           c->stopped = YES;
+          started = c->started;
         });
+        if (started) {
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            [c->stream stopCaptureWithCompletionHandler:^(NSError *e) {
+              (void)e;
+              dispatch_semaphore_signal(done);
+            }];
+            dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        }
         VTCompressionSessionCompleteFrames(c->session, kCMTimeInvalid);
         VTCompressionSessionInvalidate(c->session);
         CFRelease(c->session);

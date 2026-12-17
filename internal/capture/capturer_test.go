@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"freeair/pkg/proto"
@@ -71,6 +72,31 @@ func TestDeliverQueuesFrames(t *testing.T) {
 	s := h.Stats()
 	if s.Frames != 2 || s.IDRs != 1 || s.Drops != 0 || s.EncodeTime != 2*time.Millisecond {
 		t.Fatalf("stats %+v", s)
+	}
+}
+
+func TestStartupDependentRequestsOneIDR(t *testing.T) {
+	h := newHarness()
+	defer h.Close()
+	h.dependent()
+	if h.refreshes.Load() != 1 || len(h.frames) != 0 {
+		t.Fatal("first dependent frame must request an immediate refresh without queuing")
+	}
+	h.dependent()
+	if h.refreshes.Load() != 1 || h.Stats().Drops != 2 {
+		t.Fatalf("refreshes %d drops %d", h.refreshes.Load(), h.Stats().Drops)
+	}
+	h.key()
+	h.dependent()
+	first := h.next(t)
+	defer first.Release()
+	if !first.IDR || !proto.IsGOPStart(first.Payload) || first.PTSMicros != 0 {
+		t.Fatal("expected a valid initial IDR at timestamp zero")
+	}
+	next := h.next(t)
+	defer next.Release()
+	if next.IDR || next.PTSMicros != 16667 {
+		t.Fatal("expected normal dependent delivery after the initial IDR")
 	}
 }
 
@@ -259,5 +285,74 @@ func TestNextHonoursContext(t *testing.T) {
 	cancel()
 	if _, err := h.Next(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Next with canceled context: %v", err)
+	}
+}
+
+func TestNextCancellationWithFullQueue(t *testing.T) {
+	h := newHarness()
+	defer h.Close()
+	h.key()
+	h.dependent()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := h.Next(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Next with full queue: %v, want context.Canceled", err)
+	}
+	f := h.next(t)
+	defer f.Release()
+	if !f.IDR {
+		t.Fatal("cancelled read consumed the first IDR")
+	}
+}
+
+func TestStartupTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness()
+		defer h.Close()
+		start := time.Now()
+		h.watchStartup()
+		_, err := h.Next(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "no encoded frame") || time.Since(start) != 10*time.Second {
+			t.Fatalf("Next after %v: %v", time.Since(start), err)
+		}
+		h.key()
+		if h.Stats().Frames != 0 {
+			t.Fatal("accepted late output after startup timeout")
+		}
+	})
+}
+
+func TestStartupFirstFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, early := range []bool{true, false} {
+			h := newHarness()
+			defer h.Close()
+			if early {
+				h.key()
+			}
+			h.watchStartup()
+			if !early {
+				h.key()
+			}
+			h.next(t).Release()
+			time.Sleep(11 * time.Second)
+			h.dependent()
+			h.next(t).Release()
+		}
+	})
+}
+
+func TestStartupFailureOrClose(t *testing.T) {
+	for _, want := range []error{ErrClosed, errors.New("start failed")} {
+		h := newHarness()
+		h.watchStartup()
+		if want != ErrClosed {
+			h.fail(want)
+		}
+		h.Close()
+		h.fail(errors.New("late startup callback"))
+		if _, err := h.Next(t.Context()); err != want {
+			t.Fatalf("Next = %v, want %v", err, want)
+		}
 	}
 }
