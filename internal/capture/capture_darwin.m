@@ -271,6 +271,13 @@ static NSString *startEncoder(FACapture *c, int32_t width, int32_t height, int32
             return [NSString stringWithFormat:@"the encoder rejected %@ (VideoToolbox status %d)", kv[0], (int)s];
         }
     }
+    if (@available(macOS 13.0, *)) {
+        s = VTSessionSetProperty(c->session, kVTCompressionPropertyKey_ReferenceBufferCount, (__bridge CFNumberRef)@1);
+        if (s != noErr)
+            return [NSString stringWithFormat:@"ReferenceBufferCount rejected (VideoToolbox status %d)", (int)s];
+    } else {
+        return @"FreeAir hardware encoding requires macOS 13 or later";
+    }
     s = VTCompressionSessionPrepareToEncodeFrames(c->session);
     if (s != noErr) {
         return [NSString stringWithFormat:@"prepare the encoder (VideoToolbox status %d)", (int)s];

@@ -31,3 +31,7 @@ VideoToolbox's low-latency mode halved the measured encode time at 1440p compare
 ## Keep VideoToolbox's colour conversion
 
 ScreenCaptureKit tags its BT.709 buffers with a `CGColorSpace`, while the encoder session sets BT.709 primaries, transfer function and matrix. VideoToolbox converts every frame between the two, which costs about 2.8 ms of the ~12 ms encode time at 1440p. Removing the attachment skips the conversion, but the encoded picture then comes out brighter than the screen. The host keeps the conversion for correct colour. A capture colour space and stream tags that agree might remove the cost later. See the [colour check](../research/macos-capture-encode.md#colour-check).
+
+## Separate decode from presentation
+
+Skipping a frame on screen can still require decoding it for the next update. The [renderer](../ARCHITECTURE.md#windows-renderer) therefore exposes separate operations. One compressed copy lets the caller immediately reuse transport buffers while decoded pixels remain on the GPU. The [Windows comparison](../research/windows-renderer.md#005-windows-desktop-comparison) measured a 180.32 MiB reduction in dedicated memory with a smaller decoder pool while preserving those references.

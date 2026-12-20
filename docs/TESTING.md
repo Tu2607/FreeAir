@@ -4,7 +4,7 @@ Use the [milestone checklist](#milestone-checklist) for the ordered checks and a
 
 ## General Go checks
 
-Run Go checks from the repository root as packages land. The Windows build applies from Milestone 4.
+Run Go checks from the repository root as packages land. The Go client cross-build applies from Milestone 4.
 
 ```sh
 go vet ./...
@@ -56,12 +56,29 @@ Implement and verify in strict sequential order. Do not move to the next milesto
   - Repeat with `--resolution 1080p` and `720p`. Check the dimensions and that `ffplay` shows the whole desktop.
   - Confirm hardware encoding: `freeair-host` stays under 25% of one core in `top` (%CPU, where 100% is one core) at 1440p60 during continuous motion, sampled with `top -l 30 -s 1 -pid <pid>` while recording. The system's encoder and capture processes are not counted. Record the host's statistics, including 60 fps capture, and its peak memory.
 ### Milestone 3: Windows Native Renderer DLL (`native/win_renderer`)
-- Implement `CMakeLists.txt`, `renderer_api.h`, `d3d11_presenter.*`, `hw_decoder.*`, and `renderer_api.cpp`.
-- Add a tiny C++ standalone smoke test executable (`renderer_smoke.exe`) that reads a local `.h265` file (from Milestone 2) and feeds complete Annex-B pictures into the renderer.
-- **Verification (on Windows):**
-  - Verify decode without presentation preserves references. Test resize, shutdown and buffer reuse during slow rendering.
-  - `cmake --build build --config Release` produces `win_renderer.dll` cleanly.
-  - `renderer_smoke.exe test.h265` opens a window, renders crisp 1:1 frames, reports `hw_accelerated == 1` in `RendererStats`, and shows active Video Decode utilization in Windows Task Manager (Nvidia GPU).
+Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-renderer). Require a warning-free native Release build and passing CTest. A cross-build alone cannot establish hardware behavior.
+
+1. Generate fresh recordings on the Mac from a non-sensitive desktop. Keep motion visible for each run and include fine text. Use new filenames. Run from the project root after building the host.
+
+   ```sh
+   for size in native 1080p 720p; do
+     ./freeair-host --resolution "$size" --duration 6s --dump-h265 "$size.h265" || break
+   done
+   ```
+
+2. Transfer the files privately. From the Windows desktop, run the following in PowerShell with recordings in the working directory. Require exit code zero, hardware decode and matching reference-only, skipped, redraw and flush counters. Keep the window visible. The self-test requires an IDR followed by at least four dependent pictures. Run a Debug build under the debugger with Graphics Tools for D3D live-object output.
+
+   ```powershell
+   $player = ".\build\Release\renderer_smoke.exe"
+   foreach ($size in 'native','1080p','720p') {
+     & $player "$size.h265" --self-test
+     if ($LASTEXITCODE) { throw "Failed $size" }
+     & $player "$size.h265" --loop
+     if ($LASTEXITCODE) { throw "Playback failed $size" }
+   }
+   ```
+
+3. Check sharp 1:1 text at native size, F11 and Alt+Enter, aspect fit, minimize and restore. Esc advances to the next size. Without `--loop`, resize at EOF to verify the final image persists. Confirm Nvidia Video Decode activity in Task Manager. Record [measurements](research/windows-renderer.md) including memory during looping and resize. Delete private recordings when finished.
 
 ### Milestone 4: End-to-End Go Client & LAN Streaming (`cmd/client` + `internal/clientwin`)
 - Implement `window_windows.go`, `renderer_windows.go`, and `cmd/client/main.go`.
@@ -96,3 +113,15 @@ FREEAIR_BASELINE=1 go test -count=1 -timeout 25m -v -run '^TestBaseline$' ./inte
 ```
 
 The final command runs the uninstrumented controls and 30 repetitions of each fault. Lines beginning with `{` contain JSON trial records. Use the subtest filter to rerun a case. Check the test exit status and trial counts before aggregating. Report an unconfirmed injection separately and repeat its series. Keep timing-sensitive healthy controls outside race instrumentation. See the [measured baseline](research/quic-recovery-baseline.md).
+
+## Reference memory validation
+
+Build the normal Mac recorder and Windows renderer per [Development](DEVELOPMENT.md#building-the-renderer). For diagnostics configure CMake with `-DFA_POOL_TRACE=ON` to print the actual texture dimensions and count. Run both CTest cases. Verify that a larger-reference legacy file uses the standard pool and a fresh FreeAir recording uses eight surfaces. Confirm incompatible SPS changes require reconfiguration. The original [comparison and validation results](research/windows-renderer.md#005-windows-desktop-comparison) describe the experimental builds.
+
+### 005 pre-promotion validation
+
+With the default recorder built as ./freeair-host, run `bash tools/capture-probe/record-005.sh` from the Mac project root. Keep non-sensitive motion visible on the main 2560 × 1440 display for three 10-second recordings. The script checks the dimensions, HEVC headers and decoding before writing a checksum manifest. Use a fresh output directory for each attempt.
+
+On Windows, place native/win_renderer/validate.ps1 beside the trace-enabled smoke player and test executables. Copy the contents of build/ref005/validation privately beside validate.ps1 and run `.\validate.ps1` from that directory. Keep the screen awake and player visible. The script verifies the manifest, runs the splitter and self-test, then runs `renderer_smoke.exe native.h265 --stress` and a 30-minute fullscreen loop. Return only the results directory.
+
+Stress uses 20 cycles through 1440p, 1080p and 720p, finishing at 1440p. It simulates minimized and restored render sizes, keeps the last presented picture and three candidates, advances four reference-only pictures, checks eviction and tests redraw, flush and stream replacement. Intentional skips apply only to the scripted tests. Check the soak for sustained 60 fps, zero drops, hardware decode, memory drift and sampled peaks. CIM sampling can miss brief spikes. Inspect the physical window separately for visual issues. Remove private recordings after validation.

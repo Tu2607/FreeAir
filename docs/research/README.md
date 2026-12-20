@@ -15,3 +15,7 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 ## macOS host
 
 [macOS capture and encode probe](macos-capture-encode.md) records the step 003 hardware checks of ScreenCaptureKit and VideoToolbox, and the host verification results, including the reworded CPU criterion.
+
+## Windows playback
+
+[Windows renderer verification](windows-renderer.md) separates portable and cross-build checks from the pending PC measurements.

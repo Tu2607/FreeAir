@@ -227,7 +227,8 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 ### Encoding
 
-- One `VTCompressionSession` encodes HEVC with `RequireHardwareAcceleratedVideoEncoder` and `EnableLowLatencyRateControl`. It uses Main10 at automatic level, real-time mode, no frame reordering, the expected frame rate, the average bitrate and BT.709 primaries, transfer function and matrix. Low-latency mode rejects `AllowOpenGOP`, `PrioritizeEncodingSpeedOverQuality` and `MaxFrameDelayCount`, and `DataRateLimits` can't be confirmed in it, so none of them is set.
+- One `VTCompressionSession` encodes HEVC with `RequireHardwareAcceleratedVideoEncoder` and `EnableLowLatencyRateControl`. It uses Main10 at automatic level, real-time mode, one reference picture (ReferenceBufferCount = 1), no frame reordering, the expected frame rate, the average bitrate and BT.709 primaries, transfer function and matrix. Low-latency mode rejects `AllowOpenGOP`, `PrioritizeEncodingSpeedOverQuality` and `MaxFrameDelayCount`, and `DataRateLimits` can't be confirmed in it, so none of them is set.
+- The host requires macOS 13 or newer and fails startup if VideoToolbox rejects the reference limit.
 - The encoder inserts an IDR every 5 s during motion. A refresh re-encodes the held capture as a forced IDR with the current host time, so an idle desktop can be refreshed without new input and needs no periodic refresh.
 
 ### Hand-off to Go
@@ -257,84 +258,22 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 ## Windows renderer
 
-Milestone 3 will validate this draft DLL interface and D3D11 pipeline. The [playback policy](#playback-timing) requires decoding references without presenting every picture. Resolve that gap in the draft ABI before implementation.
+The [C ABI](../native/win_renderer/renderer_api.h) separates decode from presentation. Milestone 3 exercises it with a local C++ smoke player. The [Windows results](research/windows-renderer.md) track hardware validation. The Go client remains Milestone 4 work.
 
-### C ABI (`renderer_api.h`)
+### Ownership and threading
 
-```c
-#pragma once
-#include <stdint.h>
+- The UI thread owns a Per-Monitor v2 window and pumps messages through shutdown. Resize publishes a packed size without waiting for DXGI. The render thread applies the latest size before blitting, after releasing back-buffer views. Stop callbacks before destroying the renderer.
+- One render thread owns decode, presentation, reconfiguration and destruction. Each decode takes one complete Annex-B picture up to 8 MiB, copies it into a padded FFmpeg packet allocated on demand and reused only while writable and releases the caller's bytes on return. A reference-only decode updates decoder state without queuing a display surface.
+- Three slots retain display candidates by frame ID. Presenting a newer frame discards older candidates. A fourth reference keeps the last successful picture for idle redraw via ID zero. A GOP flush discards queued work and flushes decoder references. Stream reconfiguration opens a fresh codec context on the same hardware device to renegotiate the format. Both preserve the last presented picture. A minimized or occluded presentation returns 1 and leaves the candidate retryable. Errors return negative values.
+- Smoke playback uses a fixed frame rate because raw recordings lack capture timestamps. Live playback will use the [playback timeline](#playback-timing).
 
-#ifdef _WIN32
-#define FA_API __declspec(dllexport)
-#else
-#define FA_API
-#endif
+### GPU pipeline
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+The presenter and FFmpeg D3D11VA share one multithread-protected D3D11 hardware device. Require HEVC Main10, 4:2:0 and P010 output with visible dimensions up to 2560 × 1440. Reject software fallback. The decoder requires one immediate output per input picture, an assumption to verify on Windows.
 
-typedef struct RendererHandle RendererHandle;
+Before submitting a picture, the renderer checks the HEVC sequence parameter sets for the [measured reference limits](research/windows-renderer.md#005-windows-pre-promotion-results). For supported Main10 headers with a two-picture decoded picture buffer and no reordering, allocate eight D3D11VA surfaces in total, including space for the three candidates and idle redraw. Other or unknown requirements use FFmpeg’s standard hardware allocation with four extra surfaces. An incompatible parameter set on an eight-surface stream fails before submission. Reconfigure the stream to renegotiate the pool. A GOP flush alone keeps the existing pool. FFmpeg still validates the full bitstream.
 
-typedef struct RendererConfig {
-    uint32_t width;
-    uint32_t height;
-    uint32_t codec_id;      // 1 = HEVC, 2 = H264
-    uint32_t bit_depth;     // 8 or 10
-    uint32_t vsync;         // 0 = immediate/allow-tearing (lowest latency), 1 = vsync
-    uint32_t integer_scale; // 1 = exact 1:1 pixel mapping (center/letterbox), 0 = stretch to window
-} RendererConfig;
-
-typedef struct RendererStats {
-    uint64_t frames_decoded;
-    uint64_t frames_dropped;
-    double   avg_decode_ms;
-    double   avg_present_ms;
-    uint32_t hw_accelerated; // 1 if D3D11VA active, 0 if software fallback
-} RendererStats;
-
-FA_API RendererHandle* RendererCreate(void* hwnd, const RendererConfig* cfg, char* err_buf, int err_buf_len);
-FA_API int             RendererDecodeAndPresent(RendererHandle* h, const uint8_t* annex_b, int len, uint64_t pts_us, int is_keyframe);
-FA_API int             RendererResize(RendererHandle* h, uint32_t width, uint32_t height);
-FA_API void            RendererGetStats(RendererHandle* h, RendererStats* out);
-FA_API void            RendererDestroy(RendererHandle* h);
-
-#ifdef __cplusplus
-}
-#endif
-```
-
-### Direct3D 11 + FFmpeg `D3D11VA` Zero-Readback Pipeline
-
-1. **D3D11 Device Initialization (`d3d11_presenter.cpp`):**
-   - Call `D3D11CreateDevice` with `D3D_DRIVER_TYPE_HARDWARE`, `D3D11_CREATE_DEVICE_VIDEO_SUPPORT`, and feature levels `11_1` / `11_0`.
-   - Query `ID3D11Multithread` on the immediate context and call `SetMultithreadProtected(TRUE)` (required when sharing the device with FFmpeg's `D3D11VA` decoder).
-   - Query `ID3D11VideoDevice` and `ID3D11VideoContext`.
-   - Check tearing support via `IDXGIFactory5::CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING)`.
-   - Create `IDXGISwapChain1` for `hwnd`:
-     - `Format`: `DXGI_FORMAT_R10G10B10A2_UNORM` when `bit_depth == 10` (fallback `DXGI_FORMAT_B8G8R8A8_UNORM`), or `DXGI_FORMAT_B8G8R8A8_UNORM` when `bit_depth == 8`.
-     - `BufferCount = 2`, `SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD`, `Scaling = DXGI_SCALING_NONE` (or `DXGI_SCALING_STRETCH` if resized).
-     - `Flags = tearingSupported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0`.
-
-2. **Shared-Device Hardware Decoder (`hw_decoder.cpp`):**
-   - Find decoder with `avcodec_find_decoder(cfg->codec_id == 1 ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264)`.
-   - Allocate `AVBufferRef* hwDevCtx = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA)`.
-   - Cast `AVHWDeviceContext*` → `AVD3D11VADeviceContext*` and assign `d3d11va_ctx->device = d3d11Device` (after calling `d3d11Device->AddRef()`), then call `av_hwdevice_ctx_init(hwDevCtx)`. Profile the shared device path for unexpected copies and verify there is no CPU readback.
-   - Set `codecCtx->hw_device_ctx = av_buffer_ref(hwDevCtx)`, `codecCtx->get_format` callback selecting `AV_PIX_FMT_D3D11`, `codecCtx->flags |= AV_CODEC_FLAG_LOW_DELAY`, `codecCtx->flags2 |= AV_CODEC_FLAG2_FAST`, and `codecCtx->thread_count = 1` (single-threaded frame submission avoids frame-threading decode latency).
-   - Open codec with `avcodec_open2`.
-
-3. **Decode & 1:1 Present (`RendererDecodeAndPresent`):**
-   - Wrap `annex_b` in an `AVPacket`, submit via `avcodec_send_packet`, and drain `avcodec_receive_frame`.
-   - From the decoded `AVFrame` (`format == AV_PIX_FMT_D3D11`):
-     - `ID3D11Texture2D* srcTex = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);`
-     - `UINT arraySlice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));`
-   - Create/cache `ID3D11VideoProcessorEnumerator` and `ID3D11VideoProcessor` matching `(srcWidth, srcHeight)` and `(dstWidth, dstHeight)`.
-   - Create `ID3D11VideoProcessorInputView` for `(srcTex, arraySlice)` and `ID3D11VideoProcessorOutputView` for the current swap chain back buffer.
-   - If `integer_scale == 1` and window size matches stream size, set `VideoProcessorSetStreamSourceRect` and `VideoProcessorSetStreamDestRect` to exact `0, 0, width, height` for pixel-exact 1:1 presentation.
-   - Call `VideoProcessorBlt` to convert NV12/P010 directly to the RGB back buffer on the GPU.
-   - Call `SwapChain->Present(vsync ? 1 : 0, (!vsync && tearingSupported) ? DXGI_PRESENT_ALLOW_TEARING : 0)`.
-   - Unref `AVFrame` immediately so D3D11VA surface pool entries return to the decoder.
+The video processor reads the decoded texture array slice, crops alignment padding and converts studio-range BT.709 to full-range RGB on the GPU. Prefer RGB10 output when supported, otherwise BGRA8. Center at 1:1 when the picture fits. Smaller windows and explicit fit mode preserve aspect ratio with black borders. Present through a two-buffer flip-discard swap chain, allowing tearing only when supported and vsync is off.
 
 ## Planned repository structure
 
@@ -387,11 +326,6 @@ freeair/
 ## Open questions
 
 Resolve these in the relevant [step specifications](specs/README.md). The following proposals are unverified.
-
-### Before Milestones 2 and 3
-
-- **Verify format support.** The [host](#macos-host) produces only HEVC Main10 4:2:0, confirmed with `ffprobe` on the test Mac. The [renderer](#windows-renderer) must accept it as P010. H.264 and 4:4:4 remain optional investigations. Reject unsupported combinations before capture.
-- **Define ownership across the DLL boundary.** The [client](#windows-client) queues frames across GOP transitions. Choose one buffer lifetime and serialize resize, presentation and shutdown. For a simple first implementation, copy compressed bytes into a decoder-owned packet with zeroed [FFmpeg input padding](https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html). Keep decoded pixels on the GPU. Test buffer reuse during slow rendering and window closure during resize.
 
 ### Before Milestone 4
 

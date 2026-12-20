@@ -28,3 +28,23 @@ go build -o freeair-host ./cmd/host
 The host needs cgo and the Xcode Command Line Tools. `capture_darwin.m` compiles with ARC through the cgo flags in `capture_darwin.go`. Other platforms build `capture_stub.go`, so `go vet ./...` and `go test ./...` still run there and `cmd/host` cross-compiles without cgo. To check the bridge with extra warnings, run `CGO_CFLAGS='-Wall -Wextra' go build -a ./internal/capture`.
 
 FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md).
+
+## Building the renderer
+
+The [renderer](ARCHITECTURE.md#windows-renderer) uses a separate C++17 build. To run only the portable parser tests on macOS, start in the project root.
+
+```sh
+cmake -S native/win_renderer -B build/splitter -DCMAKE_BUILD_TYPE=Release
+cmake --build build/splitter
+ctest --test-dir build/splitter --output-on-failure
+```
+
+On Windows use Visual Studio 2022 Desktop development with C++, a Windows 10/11 SDK and CMake 3.24+. Extract the shared x64 FFmpeg development kit outside the repository. This example uses `C:\deps\ffmpeg`. Run these PowerShell commands from the project root.
+
+```powershell
+cmake -S native/win_renderer -B build -G "Visual Studio 17 2022" -A x64 "-DFFMPEG_ROOT=C:\deps\ffmpeg"
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Use a single matching set of headers, import libraries and DLLs. The [checked FFmpeg kit](research/windows-renderer.md) provides LGPL shared libraries for decoding and hardware device management. CMake stages the runtime files beside the player. No system FFmpeg installation or PATH edits are needed. Follow the [Windows tests](TESTING.md#milestone-3-windows-native-renderer-dll-nativewin_renderer).
