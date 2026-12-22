@@ -211,3 +211,21 @@ func TestCloseImmediatelyAfterStart(t *testing.T) {
 		t.Fatalf("Next after immediate Close: %v", err)
 	}
 }
+
+func TestPreflight(t *testing.T) {
+	requireCapture(t)
+	_, w, h, err := Preflight(Options{Height: 720, FPS: 60, BitrateMbps: 100})
+	if err != nil || h != 720 || w <= 0 || w > MaxWidth {
+		t.Fatalf("Preflight = %dx%d, %v", w, h, err)
+	}
+}
+
+func TestStartContextExpires(t *testing.T) {
+	requireCapture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if c, err := StartContext(ctx, Options{FPS: 60, BitrateMbps: 100}); c != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("StartContext = %v, %v", c, err)
+	}
+	startCapture(t) // the display is free for a normal start
+}

@@ -141,18 +141,23 @@ bool IsIDR(const Bytes &bytes) {
 void TestControls(RendererHandle *h, const Bytes &first, const RendererStats &s) {
     constexpr uint32_t restart = RENDERER_DECODE_FLUSH | RENDERER_DECODE_KEYFRAME;
     const auto size = static_cast<uint32_t>(first.size());
-    Require(RendererDecode(h, first.data(), 0, 1, 0) < 0 &&
-                RendererDecode(h, first.data(), 8388609, 1, 0) < 0 && RendererPresent(h, UINT64_MAX) < 0,
-            "Invalid input accepted");
-    Require(RendererConfigureStream(h, 2561, 1440) < 0, "Oversized config accepted");
+    Require(RendererDecode(h, first.data(), 0, 1, 0) == RENDERER_ERROR_FATAL &&
+                RendererDecode(h, first.data(), 8388609, 1, 0) == RENDERER_ERROR_FATAL &&
+                RendererPresent(h, UINT64_MAX) == RENDERER_ERROR_FATAL,
+            "Invalid input is not a fatal error");
+    Require(RendererConfigureStream(h, 2561, 1440) == RENDERER_ERROR_FATAL,
+            "Oversized config is not a fatal error");
     Check(h, RendererConfigureStream(h, s.stream_width == 2 ? 4 : 2, s.stream_height));
-    Require(RendererDecode(h, first.data(), size, 1, restart) < 0, "Dimension mismatch accepted");
+    Require(RendererDecode(h, first.data(), size, 1, restart) == RENDERER_ERROR_FATAL,
+            "Dimension mismatch is not a fatal error");
     Check(h, RendererConfigureStream(h, s.stream_width, s.stream_height));
     const uint8_t junk[]{1, 2, 3, 4};
-    Require(RendererDecode(h, junk, sizeof junk, 1, restart) < 0, "Corrupt input accepted");
+    Require(RendererDecode(h, junk, sizeof junk, 1, restart) == RENDERER_ERROR_RECOVERABLE,
+            "Corrupt input is not a recoverable error");
     Check(h, RendererDecode(h, first.data(), size, 1, restart));
     Require(RendererDecode(h, first.data(), size, 0, restart) < 0, "Zero frame ID accepted on flush");
-    Require(RendererResize(h, UINT32_MAX, UINT32_MAX) < 0, "Resize sentinel accepted");
+    Require(RendererPresent(nullptr, 0) == RENDERER_ERROR_FATAL, "Missing renderer is not a fatal error");
+    Require(RendererResize(h, UINT32_MAX, UINT32_MAX) == RENDERER_ERROR_FATAL, "Resize sentinel accepted");
     Check(h, RendererResize(h, 0, 0));
     Require(RendererPresent(h, 1) == 1, "Minimized frame lost");
     Check(h, RendererResize(h, 640, 360));

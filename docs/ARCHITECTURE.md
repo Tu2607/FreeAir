@@ -8,7 +8,7 @@ This document defines the planned MVP. The [project scope](PROJECT.md), [securit
 | Session protocol | [QUIC](#quic-session) · [Control messages](#control-messages) · [Video records](#video-wire-format) |
 | Keeping up | [Feedback](#client-feedback-and-backpressure) · [Recovery](#recovery-and-stream-switching) · [Playback](#playback-timing) · [Memory](#memory-budget) |
 | Platform design | [Mac capture](#macos-host) · [Windows client](#windows-client) · [Native renderer](#windows-renderer) |
-| Planning | [Repository layout](#planned-repository-structure) · [Open questions](#open-questions) · [Decision log](decisions/README.md) |
+| Planning | [Repository layout](#repository-structure) · [Open questions](#open-questions) · [Decision log](decisions/README.md) |
 
 ## Data flow
 
@@ -39,7 +39,7 @@ Require a full mutual TLS handshake on every new QUIC connection. Both ends vali
 
 ## Command-line interface
 
-These are planned commands. The example uses a private Mac address on the selected LAN. The host must supply an assigned private address and port.
+The commands are implemented. Validation between real devices is [in progress](research/lan-streaming.md). The example uses a private Mac address on the selected LAN. The host must supply an assigned private address and port.
 
 | Action | Mac | Windows |
 | --- | --- | --- |
@@ -51,19 +51,22 @@ After enrollment, run the normal streaming commands without `--pair`.
 
 ### Host (`freeair-host`)
 
-Milestone 2 records locally. `--listen`, pairing and streaming arrive in Milestone 4.
-
 ```text
+freeair-host --listen 192.168.1.50:50000 [--display 0] [--resolution native|1080p|720p] \
+             [--fps 60] [--bitrate 100] [--verbose]
 freeair-host --dump-h265 test.h265 [--display 0] [--resolution native|1080p|720p] \
              [--fps 60] [--bitrate 100] [--duration 5s]
 freeair-host --list-displays
 ```
 
+While streaming, the viewer chooses the frame rate unless `--fps` is given, in which case a viewer asking for another rate is refused. `--bitrate` is a ceiling that a viewer may lower.
+
 `--dump-h265` creates a new owner-only file and never overwrites one. `--fps` accepts 1–60 and `--bitrate` 1–200 Mbps. The recording duration starts when the recorder receives the first encoded frame and includes idle time. `--duration 0` records until Ctrl-C. Statistics print once a second.
 
 ### Client (`freeair-client`)
 ```text
-freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --vsync=false --integer-scale=true --title-stats=true
+freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --vsync=false --integer-scale=true --title-stats=true \
+               --fps 60 --bitrate 100
 ```
 
 `--buffer-frames` accepts 0, 1 (default) or 2. At 60 fps these select 0, 16.67 or 33.33 ms of [intentional playback delay](#playback-timing). Reject other values.
@@ -148,7 +151,7 @@ Use the existing length-prefixed JSON control framing and the [client feedback p
 }
 ```
 
-Frame IDs report the latest successful decode and presentation in this session. Use `null` until each first succeeds. Queue depth counts complete pictures awaiting decode. Dropped frames count pictures the client deliberately skips for presentation, cumulatively across GOP switches. Reset on a new session. Frame ID gaps alone do not measure throughput when pictures are skipped.
+Frame IDs report the latest successful decode and presentation in this session. Use `null` until each first succeeds. Queue depth counts complete pictures in the receiver’s decode queue plus the picture inside `Decoder.Decode` until that call returns, including time spent waiting for presentation capacity. Pictures retained solely for presentation are excluded. Dropped frames count pictures the client deliberately skips for presentation, cumulatively across GOP switches. Reset on a new session. Frame ID gaps alone do not measure throughput when pictures are skipped.
 
 ## Video wire format
 
@@ -187,7 +190,9 @@ Serialize control writes. Keep only the latest unsent snapshot and send pending 
 
 The [recovery baseline](research/quic-recovery-baseline.md) supports relying on QUIC for submitted final updates. On a local drop before submission, the source must arrange a fresh IDR even during idle. No extra final-frame notice is sent.
 
-Allow two seconds for control negotiation, 150 ms to observe initial picture bytes after configuration, and 100 ms for a missing configuration. Keep the active configuration and one pending change. Once a picture starts, trigger recovery after 100 ms without progress or 250 ms total. Space requests by at least 75 ms and suppress retries during viable replacement progress. Allow three attempts and fail the session after 450 ms from the first request. The failure bound is distinct from the 250 ms recovery target.
+Allow 2 seconds after admission for the client to send and the host to receive `HELLO`. Once the host validates it, use one 10-second deadline for all capture initialization through the first encoded IDR. Send `SESSION_CONFIG` immediately when ready with a fresh 2-second write deadline. The client waits up to 12 seconds after sending `HELLO` for that initial response, including time for delivery. QUIC keepalive continues throughout setup. Cancel setup on disconnect, revocation or shutdown. On expiry close the connection and discard late results.
+
+After the initial configuration, allow 150 ms to observe initial picture bytes and 100 ms for a missing configuration. Keep the active configuration and one pending change. Once a picture starts, trigger recovery after 100 ms without progress or 250 ms total. Space requests by at least 75 ms and suppress retries during viable replacement progress. Allow three attempts and fail the session after 450 ms from the first request. The failure bound is distinct from the 250 ms recovery target.
 
 ## Bounded latency
 
@@ -201,6 +206,7 @@ The initial 60 fps planning budget is approximately 49.3 ms across capture (5 ms
 
 Use the negotiated frame rate to convert [the buffer setting](#command-line-interface) into a duration. Schedule presentation from capture timestamp differences anchored to a client monotonic clock. Apply the delay once to the playback timeline. Restarting a full delay on every arrival would reproduce arrival jitter. Never directly subtract timestamps from different machines.
 
+- The Windows client raises the system clock rate to 1 ms, because Go's clock otherwise advances in steps of up to 15.6 ms.
 - Release an isolated update on its deadline even when no more frames arrive. Zero disables intentional waiting.
 - During a short hitch, use available buffered pictures, then hold the last good image. Resume the original schedule when possible. Never permanently shift it later after each stall.
 - When behind, decode required references in order and present only the newest correct picture due. If the backlog exceeds the catch-up budget, trigger [GOP recovery](#recovery-and-stream-switching). Discard stale scheduled work on handoff.
@@ -221,13 +227,14 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 ### Capture
 
 - Display index 0 is the main display. Other displays follow in ScreenCaptureKit order.
+- While streaming, `--display 0`, the default, follows the current main display. Any other index is resolved to its macOS display ID when the host starts, and every session uses that screen. If it is gone, the session is refused, so a changed display list never exposes another screen.
 - The default output uses the display's physical pixels from `CGDisplayCopyDisplayMode` with `scalesToFit` off, up to 2560 × 1440. An explicit 1080p or 720p output keeps the aspect ratio, rounds the width to an even number and turns `scalesToFit` on so the whole display is scaled on the GPU. No output may exceed 2560 × 1440. The host never scales up and never scales down unless asked.
-- `SCStreamConfiguration` uses `x420` (10-bit 4:2:0 video range), the BT.709 matrix and colour space, a queue depth of 4 and a visible cursor. The minimum frame interval is three quarters of the frame period, because exactly one period dropped about two frames a second at 60 Hz. The captured buffers keep their BT.709 `CGColorSpace` attachment. VideoToolbox converts every frame because of it, which costs about 2.8 ms of encode time at 1440p, but without the conversion the encoded picture is brighter than the screen ([colour transfer](research/macos-capture-encode.md#colour-transfer-and-encoder-settings)).
+- `SCStreamConfiguration` uses `x420` (10-bit 4:2:0 video range), the sRGB colour space, a queue depth of 4 and a visible cursor. The minimum frame interval is three quarters of the frame period, because exactly one period dropped about two frames a second at 60 Hz. ScreenCaptureKit writes BT.601 YCbCr whatever matrix is requested, so the host replaces the colour space attachment with sRGB transfer and BT.601 matrix tags. VideoToolbox then converts to the BT.709 matrix that the stream declares ([measurements](research/lan-streaming.md#dark-tones-are-too-light)).
 - Only frames with status `Complete` are used. The host holds the latest one for refreshes.
 
 ### Encoding
 
-- One `VTCompressionSession` encodes HEVC with `RequireHardwareAcceleratedVideoEncoder` and `EnableLowLatencyRateControl`. It uses Main10 at automatic level, real-time mode, one reference picture (ReferenceBufferCount = 1), no frame reordering, the expected frame rate, the average bitrate and BT.709 primaries, transfer function and matrix. Low-latency mode rejects `AllowOpenGOP`, `PrioritizeEncodingSpeedOverQuality` and `MaxFrameDelayCount`, and `DataRateLimits` can't be confirmed in it, so none of them is set.
+- One `VTCompressionSession` encodes HEVC with `RequireHardwareAcceleratedVideoEncoder` and `EnableLowLatencyRateControl`. It uses Main10 at automatic level, real-time mode, one reference picture (ReferenceBufferCount = 1), no frame reordering, the expected frame rate, the average bitrate, BT.709 primaries and matrix, and the sRGB transfer function. Low-latency mode rejects `AllowOpenGOP`, `PrioritizeEncodingSpeedOverQuality` and `MaxFrameDelayCount`, and `DataRateLimits` can't be confirmed in it, so none of them is set.
 - The host requires macOS 13 or newer and fails startup if VideoToolbox rejects the reference limit.
 - The encoder inserts an IDR every 5 s during motion. A refresh re-encodes the held capture as a forced IDR with the current host time, so an idle desktop can be refreshed without new input and needs no periodic refresh.
 
@@ -241,8 +248,8 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 - Screen Recording permission belongs to the terminal app that runs the host. Without it the host asks macOS to prompt and exits with instructions.
 - Before capture starts, the host reports a clear error when there is no display (a headless Mac needs a display or an HDMI dummy plug), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
-- After display and encoder setup, `Start` requests capture asynchronously. `Next` reports a startup error if ScreenCaptureKit fails or no encoded frame arrives within 10 seconds. Callers must close the capturer even during startup. If startup succeeds after shutdown, the completion handler stops the stream.
-- If capture stops because of a display change, sleep, lock or lost permission, the host stops with an error and releases its resources.
+- After display and encoder setup, `StartContext` requests capture asynchronously. Its context bounds display lookup and encoder setup, though a native call that has already begun cannot be interrupted. `Next` reports a startup error if ScreenCaptureKit fails or no encoded frame arrives within 10 seconds. Callers must close the capturer even during startup. If startup succeeds after shutdown, the completion handler stops the stream.
+- If capture stops because of a display change, sleep, lock or lost permission, recording stops with an error. A streaming host ends the session, releases capture and keeps listening.
 
 ## Windows client
 
@@ -252,20 +259,20 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
   - Handle `WM_KEYDOWN` for `F11` or `Alt+Enter` to toggle borderless fullscreen (`WS_POPUP` covering the current monitor's `MONITORINFO.rcMonitor`), and `WM_SIZE` to call `RendererResize`.
   - Keep the Win32 message pump on the locked OS main thread (`runtime.LockOSThread()`).
 - **DLL Loading (`renderer_windows.go`):**
-  - Load `win_renderer.dll` from the executable's directory via `windows.NewLazyDLL`.
+  - Load `win_renderer.dll` by absolute path from the executable's directory via `windows.LoadLibraryEx`, searching only that directory and System32 for dependencies.
   - Call the renderer from a single dedicated render goroutine (`runtime.LockOSThread()`) that reads complete frames in decode order from a bounded queue. Discard obsolete queued frames on GOP replacement and report decoder failures to the transport.
-- **Diagnostics:** Print live 1-second stats to stdout (or window title bar when `--title-stats` is set): `FPS | Bitrate Mbps | Decode ms | Present ms | Drops`.
+- **Diagnostics:** Print live 1-second stats to stdout, and in the window title bar unless `--title-stats=false`: `FPS | Bitrate Mbps | Decode ms | Present ms | Drops`.
 
 ## Windows renderer
 
-The [C ABI](../native/win_renderer/renderer_api.h) separates decode from presentation. Milestone 3 exercises it with a local C++ smoke player. The [Windows results](research/windows-renderer.md) track hardware validation. The Go client remains Milestone 4 work.
+The [C ABI](../native/win_renderer/renderer_api.h) separates decode from presentation. Milestone 3 exercises it with a local C++ smoke player. The [Windows results](research/windows-renderer.md) track hardware validation. The Go client calls it through `internal/clientwin`.
 
 ### Ownership and threading
 
 - The UI thread owns a Per-Monitor v2 window and pumps messages through shutdown. Resize publishes a packed size without waiting for DXGI. The render thread applies the latest size before blitting, after releasing back-buffer views. Stop callbacks before destroying the renderer.
 - One render thread owns decode, presentation, reconfiguration and destruction. Each decode takes one complete Annex-B picture up to 8 MiB, copies it into a padded FFmpeg packet allocated on demand and reused only while writable and releases the caller's bytes on return. A reference-only decode updates decoder state without queuing a display surface.
 - Three slots retain display candidates by frame ID. Presenting a newer frame discards older candidates. A fourth reference keeps the last successful picture for idle redraw via ID zero. A GOP flush discards queued work and flushes decoder references. Stream reconfiguration opens a fresh codec context on the same hardware device to renegotiate the format. Both preserve the last presented picture. A minimized or occluded presentation returns 1 and leaves the candidate retryable. Errors return negative values.
-- Smoke playback uses a fixed frame rate because raw recordings lack capture timestamps. Live playback will use the [playback timeline](#playback-timing).
+- Smoke playback uses a fixed frame rate because raw recordings lack capture timestamps. Live playback uses the [playback timeline](#playback-timing).
 
 ### GPU pipeline
 
@@ -275,7 +282,7 @@ Before submitting a picture, the renderer checks the HEVC sequence parameter set
 
 The video processor reads the decoded texture array slice, crops alignment padding and converts studio-range BT.709 to full-range RGB on the GPU. Prefer RGB10 output when supported, otherwise BGRA8. Center at 1:1 when the picture fits. Smaller windows and explicit fit mode preserve aspect ratio with black borders. Present through a two-buffer flip-discard swap chain, allowing tearing only when supported and vsync is off.
 
-## Planned repository structure
+## Repository structure
 
 ```text
 freeair/
@@ -284,15 +291,21 @@ freeair/
 ├── README.md
 ├── cmd/
 │   ├── host/
-│   │   └── main.go                 # macOS CLI entry point, signal handling, host pipeline wiring
+│   │   ├── main.go                 # macOS CLI modes, recording and signal handling
+│   │   ├── stream.go               # Streaming, pairing and forgetting
+│   │   ├── source.go               # Feeds captured frames to a transport session
+│   │   └── e2e_test.go             # Opt-in full session with a fake screen and renderer
 │   └── client/
-│       └── main.go                 # Windows CLI entry point, Win32 DPI-aware window, client wiring
+│       ├── main.go                 # Windows CLI modes
+│       └── stream.go               # One viewing session: window, player, statistics
 ├── pkg/
 │   └── proto/
 │       ├── frame.go                # Length-prefixed video frame codec
 │       ├── frame_test.go           # Unit tests for serialization, bounds, fuzzing
 │       └── control.go              # Length-prefixed JSON control message types & stream codec
 ├── internal/
+│   ├── credstore/                  # Keychain and DPAPI identities, atomic peer pin files
+│   ├── pairing/                    # Terminal approval prompt
 │   ├── capture/
 │   │   ├── capture.go              # Options, frames, output size and the bounded output queue
 │   │   ├── annexb.go               # Single-copy length-prefixed → Annex B conversion
@@ -305,13 +318,21 @@ freeair/
 │   │   ├── quic_config.go          # Persistent Ed25519 identities and mTLS, ALPN, 8MB UDP socket config
 │   │   ├── sender.go               # Write one reliable stream per IDR-led GOP
 │   │   ├── receiver.go             # Bounded GOP reads, stall detection and stream switching
+│   │   ├── errors.go               # Close codes and errors that callers act on
+│   │   ├── session.go              # First-cause teardown, deadlines and revocation polling
 │   │   ├── session_host.go         # Host QUIC listener, control stream (HELLO/SESSION_CONFIG/IDR)
 │   │   ├── session_client.go       # Client QUIC dialer, control stream + debounced IDR requests
 │   │   └── transport_test.go       # Loopback QUIC repair and GOP handoff tests
 │   └── clientwin/
+│       ├── playback.go             # Portable playback timeline and render loop
+│       ├── renderer.go             # Renderer interface and statistics layout
+│       ├── native.go               # Portable result-code and ABI helpers
 │       ├── window_windows.go       # Pure-Go Win32 window (Per-Monitor DPI v2, Alt+Enter fullscreen)
-│       ├── renderer_windows.go     # `windows.NewLazyDLL` bindings to `win_renderer.dll`
+│       ├── renderer_windows.go     # `windows.LoadLibraryEx` bindings to `win_renderer.dll`
 │       └── stub_nonwindows.go      # Build-tagged stub for `!windows`
+├── tools/
+│   ├── capture-probe/              # Milestone 2 capture measurements
+│   └── test-pattern/               # Motion, clock, sharpness and chroma test page
 └── native/
     └── win_renderer/
         ├── CMakeLists.txt          # Builds `win_renderer.dll` linking d3d11, dxgi, avcodec, avutil
@@ -325,8 +346,10 @@ freeair/
 
 ## Open questions
 
-Resolve these in the relevant [step specifications](specs/README.md). The following proposals are unverified.
-
 ### Before Milestone 4
 
-**Make acceptance reproducible.** At 60 Hz a refresh takes about 16.7 ms. Use the [agreed latency targets](TESTING.md#latency-and-soak-test). Define the acceptance percentile, drift tolerance and post-hitch settling window before testing. Specify display refresh rates, camera frame rate, sample count and median and p95 latency. Measure 60 fps with moving content because idle frames are filtered. Check spatial scaling and chroma fidelity separately. Define cropping or scaling when the desktop exceeds the window. Measure the 250 ms recovery target from restored connectivity and test reconnect separately after the six-second idle timeout.
+[Spec 006](specs/006-lan-streaming.md#end-to-end-hardware-validation-mac--windows) settles the measurement method: display and camera rates, sample count, median and p95 latency, separate spatial and chroma checks, and recovery timed from restored connectivity. Numerical targets are recorded as a baseline and do not gate the milestone. A picture larger than the window is scaled to fit with its aspect ratio kept.
+
+### Open
+
+**Vertical sync.** In simulation, a blocking `--vsync=true` presentation at 59.94 or 60 Hz delays the next read, so the added wait looks like network delay and accumulates. The default `--vsync=false` should avoid this. Confirm on Windows, then fix or remove the option.

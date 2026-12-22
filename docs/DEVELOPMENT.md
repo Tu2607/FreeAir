@@ -1,18 +1,18 @@
 # Development
 
-The [module](../go.mod) currently declares Go 1.26.6 and pins MIT-licensed `github.com/quic-go/quic-go` v0.66.0 for real QUIC sessions and qlog packet evidence in the [recovery baseline](specs/001-quic-recovery-baseline.md). Its indirect Go dependencies are `x/crypto`, `x/net` and `x/sys` under BSD-style licenses. The `internal/capture` bridge links only Apple frameworks. The [toolchains](#technology-stack--prerequisites) below are planned. Verify versions, licensing and native packaging when introducing each dependency. Keep the shared protocol and QUIC code portable. The Mac capture bridge requires cgo and Xcode Command Line Tools. Build the Windows Go client without cgo and compile the C++ renderer separately with CMake and FFmpeg.
+The [module](../go.mod) currently declares Go 1.26.6 and pins MIT-licensed `github.com/quic-go/quic-go` v0.66.0 for real QUIC sessions and qlog packet evidence in the [recovery baseline](specs/001-quic-recovery-baseline.md). It uses BSD-licensed `golang.org/x/sys` directly for file locks, DPAPI, access control lists and Win32 calls. The indirect Go dependencies are `x/crypto` and `x/net`, also under BSD-style licenses. The `internal/capture` bridge and the Keychain store link only Apple frameworks. Verify versions, licensing and native packaging when introducing each dependency. Keep the shared protocol and QUIC code portable. The Mac capture bridge requires cgo and Xcode Command Line Tools. Build the Windows Go client without cgo and compile the C++ renderer separately with CMake and FFmpeg.
 
 Develop on macOS ARM64 and target Windows AMD64. Keep portable Go code testable on the development machine. Use Windows-specific files for native integrations.
 
 Prefer the standard library. Document the purpose, license and build impact of a new dependency. Justify any CGO requirement and verify the cross-build path.
 
-Use the [planned layout](ARCHITECTURE.md#planned-repository-structure). Keep changes focused on the [approved step](specs/README.md). Format changed Go files with gofmt and follow the [testing guide](TESTING.md). Update documentation with behavior changes and distinguish measured results from proposals.
+Use the [repository layout](ARCHITECTURE.md#repository-structure). Keep changes focused on the [approved step](specs/README.md). Format changed Go files with gofmt and follow the [testing guide](TESTING.md). Update documentation with behavior changes and distinguish measured results from proposals.
 
 ## Technology Stack & Prerequisites
 
 | Component | Platform | Language / Frameworks | Build Toolchain |
 | :--- | :--- | :--- | :--- |
-| Host binary (`freeair-host`) | macOS 27 on Apple M4, the only tested configuration | Go, `cgo` + Objective-C (ARC), `ScreenCaptureKit`, `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreGraphics`; Keychain in Milestone 4 | Go 1.26.6, Xcode Command Line Tools (`clang`) |
+| Host binary (`freeair-host`) | macOS 27 on Apple M4, the only tested configuration | Go, `cgo` + Objective-C (ARC), `ScreenCaptureKit`, `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreGraphics`, `Security` (Keychain) | Go 1.26.6, Xcode Command Line Tools (`clang`) |
 | Client binary (`freeair-client`) | Windows 10/11 x64 (Nvidia GPU / D3D11) | Go (`golang.org/x/sys/windows`, Win32, DPAPI and DLL calls) | Go 1.26.6 (no MinGW/cgo needed) |
 | Native renderer (`win_renderer.dll`) | Windows 10/11 x64 | C++17, Direct3D 11 (`d3d11`, `dxgi`), FFmpeg shared libs (`avcodec`, `avutil`) | CMake 3.24+, MSVC 2022 (or clang-cl), FFmpeg dev headers/libs (`vcpkg` or prebuilt shared kit) |
 | Shared protocol & transport | Cross-platform | Pure Go (`github.com/quic-go/quic-go`, `crypto/tls`, `crypto/x509`, `crypto/ed25519`, `encoding/binary`, `encoding/json`) | Go 1.26.6 |
@@ -28,6 +28,31 @@ go build -o freeair-host ./cmd/host
 The host needs cgo and the Xcode Command Line Tools. `capture_darwin.m` compiles with ARC through the cgo flags in `capture_darwin.go`. Other platforms build `capture_stub.go`, so `go vet ./...` and `go test ./...` still run there and `cmd/host` cross-compiles without cgo. To check the bridge with extra warnings, run `CGO_CFLAGS='-Wall -Wextra' go build -a ./internal/capture`.
 
 FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md).
+
+## Building the client
+
+```sh
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o freeair-client.exe ./cmd/client
+```
+
+Place `freeair-client.exe` in the same directory as `win_renderer.dll` and the FFmpeg DLLs from the [renderer build](#building-the-renderer). The client loads them only from its own directory and System32. Pairing and `--forget` work without the DLLs.
+
+Each device keeps its trust state in `~/Library/Application Support/FreeAir` or `%AppData%\FreeAir`. The Mac's private key is in the login Keychain. macOS may ask for Keychain access again after the host is rebuilt. The old AirPlay receiver used the same Windows folder. The client refuses that folder because of its permissions, so move or delete it before pairing.
+
+### Testing on a PC without Go
+
+Build the client and its tests on the Mac:
+
+```sh
+export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
+go build -o dist/freeair-client.exe ./cmd/client
+go test -c -o dist/credstore.test.exe ./internal/credstore
+go test -c -o dist/clientwin.test.exe ./internal/clientwin
+go test -c -o dist/client.test.exe ./cmd/client
+unset CGO_ENABLED GOOS GOARCH
+```
+
+Copy `dist` to the PC and run each test program with `"-test.v"`. Keep the tests out of the directory that holds `win_renderer.dll`, because one checks what happens without it. Copy only `freeair-client.exe` there.
 
 ## Building the renderer
 
@@ -46,5 +71,7 @@ cmake -S native/win_renderer -B build -G "Visual Studio 17 2022" -A x64 "-DFFMPE
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+Visual Studio 2026 also works. Omit `-G` so that CMake picks the installed version. Visual Studio includes `cmake.exe` and `ctest.exe` under `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`.
 
 Use a single matching set of headers, import libraries and DLLs. The [checked FFmpeg kit](research/windows-renderer.md) provides LGPL shared libraries for decoding and hardware device management. CMake stages the runtime files beside the player. No system FFmpeg installation or PATH edits are needed. Follow the [Windows tests](TESTING.md#milestone-3-windows-native-renderer-dll-nativewin_renderer).

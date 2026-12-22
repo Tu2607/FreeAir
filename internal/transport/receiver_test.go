@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func receiverHarness(t *testing.T, hold func(proto.SessionConfig, proto.Frame) e
 	configs := make(chan proto.SessionConfig, 2)
 	done := make(chan error, 1)
 	go func() {
-		done <- receive(ctx, client, initialConfig, configs, decoder, func(req proto.RequestIDR) { requests <- req })
+		done <- receive(ctx, client, initialConfig, configs, decoder, new(atomic.Uint32), func(req proto.RequestIDR) { requests <- req })
 	}()
 	t.Cleanup(func() {
 		cancel()

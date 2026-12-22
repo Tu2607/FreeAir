@@ -221,6 +221,8 @@ type producer func(context.Context, *Sender, <-chan struct{}, <-chan proto.Statu
 func (producer) Configure(context.Context, proto.Hello) (proto.SessionConfig, error) {
 	return initialConfig, nil
 }
+func (producer) Close() {}
+
 func (f producer) Run(ctx context.Context, s *Sender, refresh <-chan struct{}, reports <-chan proto.Status) error {
 	return f(ctx, s, refresh, reports)
 }
@@ -230,7 +232,7 @@ type testDecoder struct {
 	decode func(proto.SessionConfig, proto.Frame) error
 }
 
-func (d *testDecoder) Decode(ctx context.Context, c proto.SessionConfig, f proto.Frame) error {
+func (d *testDecoder) Decode(ctx context.Context, c proto.SessionConfig, f proto.Frame, _ time.Time) error {
 	if err := d.decode(c, f); err != nil {
 		return err
 	}
@@ -306,7 +308,7 @@ func TestStreaming(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- b.view(ctx, c, testHello, decoder) }()
-	if err := a.host(ctx, h, src); err != nil {
+	if err := a.host(ctx, h, src, func() {}); err != nil {
 		t.Errorf("source: %v", err)
 	}
 	cancel()
@@ -449,7 +451,7 @@ func TestRejectPrematureStatus(t *testing.T) {
 	if e = proto.WriteControl(stream, proto.Status{}); e != nil {
 		t.Fatal(e)
 	}
-	if e = a.host(ctx, server, nil); e == nil {
+	if e = a.host(ctx, server, nil, func() {}); e == nil {
 		t.Fatal("accepted STATUS before HELLO")
 	}
 }
@@ -546,7 +548,7 @@ func TestLargeReplacement(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- b.view(ctx, c, testHello, decoder) }()
-	err := a.host(ctx, h, src)
+	err := a.host(ctx, h, src, func() {})
 	cancel()
 	if viewErr := <-done; err != nil {
 		t.Fatalf("%v, viewer %v", err, viewErr)
@@ -584,7 +586,7 @@ func TestTruncatedGOPAndRetry(t *testing.T) {
 	decoder := &testDecoder{decode: func(c proto.SessionConfig, f proto.Frame) error { decoded <- f.FrameID; return nil }}
 	done := make(chan error, 1)
 	go func() {
-		done <- receive(ctx, client, initialConfig, nil, decoder, func(proto.RequestIDR) { requests <- time.Now() })
+		done <- receive(ctx, client, initialConfig, nil, decoder, new(atomic.Uint32), func(proto.RequestIDR) { requests <- time.Now() })
 	}()
 	var prev time.Time
 	for i := 0; i < 2; i++ {
@@ -703,7 +705,7 @@ func TestRapidConfigTransitions(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- b.view(ctx, c, testHello, decoder) }()
-	if err := a.host(ctx, h, src); err != nil {
+	if err := a.host(ctx, h, src, func() {}); err != nil {
 		t.Fatalf("host: %v", err)
 	}
 	cancel()
@@ -767,7 +769,7 @@ func TestDroppedFinalUpdateTriggersIdleRefresh(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- b.view(ctx, c, testHello, decoder) }()
-	if err := a.host(ctx, h, src); err != nil {
+	if err := a.host(ctx, h, src, func() {}); err != nil {
 		t.Fatalf("host: %v", err)
 	}
 	cancel()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,8 @@ const (
 	maxQueued = 2 // encoded frames waiting for the consumer
 	maxFree   = 4 // released payload buffers kept for reuse
 
+	maxListWait = 10 * time.Second // for macOS to list the displays
+
 	// Encoder statuses besides VideoToolbox errors. The values match capture_darwin.h.
 	statusDropped  = 1 // the encoder skipped a frame
 	statusNoData   = 2 // an encoded sample had no readable data
@@ -36,13 +39,15 @@ var ErrClosed = errors.New("capture: closed")
 // Options selects the display and encoding settings. Height 0 keeps the
 // display's native pixels; 1080 and 720 request an explicit downscale.
 type Options struct {
-	Display     int
+	Display     int    // index from Displays
+	DisplayID   uint32 // if set, selects this display and Display is ignored
 	Height      int
 	FPS         int
 	BitrateMbps int
 }
 
-func (o Options) validate() error {
+// Validate checks the option ranges without looking at a display.
+func (o Options) Validate() error {
 	switch {
 	case o.Display < 0:
 		return errors.New("capture: display index must not be negative")
@@ -52,6 +57,93 @@ func (o Options) validate() error {
 		return errors.New("capture: fps must be between 1 and 60")
 	case o.BitrateMbps < 1 || o.BitrateMbps > 200:
 		return errors.New("capture: bitrate must be between 1 and 200 Mbps")
+	}
+	return nil
+}
+
+// output finds the selected display and its encoded size. scale is described at
+// outputSize.
+func (o Options) output(ds []Display) (d Display, w, h int, scale bool, err error) {
+	i := o.Display
+	if o.DisplayID != 0 {
+		i = slices.IndexFunc(ds, func(d Display) bool { return d.ID == o.DisplayID })
+		if i < 0 {
+			return d, 0, 0, false, fmt.Errorf("capture: the selected display (ID %d) is no longer available; check --list-displays and restart with a new --display", o.DisplayID)
+		}
+	}
+	if i >= len(ds) {
+		return d, 0, 0, false, fmt.Errorf("capture: display %d not found; --list-displays shows %d display(s)", i, len(ds))
+	}
+	d = ds[i]
+	w, h, scale, err = outputSize(d.Width, d.Height, o.Height)
+	return d, w, h, scale, err
+}
+
+// Preflight checks the options, Screen Recording permission and the size
+// limits without starting capture. It returns the display and the output size.
+func Preflight(o Options) (d Display, width, height int, err error) {
+	if err := o.Validate(); err != nil {
+		return d, 0, 0, err
+	}
+	ds, err := Displays()
+	if err != nil {
+		return d, 0, 0, err
+	}
+	d, width, height, _, err = o.output(ds)
+	return d, width, height, err
+}
+
+// Start is StartContext without a deadline or cancellation.
+func Start(o Options) (*Capturer, error) { return StartContext(context.Background(), o) }
+
+// start runs the portable part of StartContext. list waits at most limit for
+// macOS. open may block past the end of ctx, since native calls cannot be
+// interrupted. A capture that starts too late is closed here.
+func start(ctx context.Context, o Options, list func(limit time.Duration) ([]Display, error), open func(d Display, w, h int, scale bool) (*Capturer, error)) (*Capturer, error) {
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	if err := ended(ctx); err != nil {
+		return nil, err
+	}
+	limit := maxListWait
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline))
+	}
+	ds, err := list(limit)
+	if ctxErr := ended(ctx); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	d, w, h, scale, err := o.output(ds)
+	if err != nil {
+		return nil, err
+	}
+	c, err := open(d, w, h, scale)
+	if ctxErr := ended(ctx); ctxErr != nil {
+		if err == nil {
+			c.Close()
+		}
+		return nil, ctxErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.display = d
+	c.watchStartup()
+	return c, nil
+}
+
+// ended is ctx.Err, but also reports a deadline that has passed before the
+// context's own timer has run.
+func ended(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
 	}
 	return nil
 }
@@ -71,14 +163,14 @@ type Frame struct {
 	Payload   []byte
 	PTSMicros uint64 // capture time relative to the first frame
 	IDR       bool   // starts with VPS, SPS and PPS
-	release   func()
+	OnRelease func() // reclaims Payload; consumers call Release instead
 }
 
 // Release returns the payload buffer for reuse. It is safe to call more than
 // once and from any goroutine, and it never blocks.
 func (f Frame) Release() {
-	if f.release != nil {
-		f.release()
+	if f.OnRelease != nil {
+		f.OnRelease()
 	}
 }
 
@@ -94,6 +186,7 @@ type Stats struct {
 // Capturer delivers encoded frames from one display. The platform bridge
 // feeds it through deliver and fail.
 type Capturer struct {
+	display       Display
 	width, height int
 	refresh       func() // requests a forced IDR of the latest capture
 	stop          func() // stops the bridge and unregisters callbacks
@@ -153,6 +246,9 @@ func (c *Capturer) Refresh() {
 		c.refresh()
 	}
 }
+
+// Display returns the captured display.
+func (c *Capturer) Display() Display { return c.display }
 
 // Stats returns the cumulative counters.
 func (c *Capturer) Stats() Stats {
@@ -301,7 +397,7 @@ func (c *Capturer) deliver(status int, sample []byte, nalLen int, params [][]byt
 	}
 	c.lastPTS = pts
 	f := Frame{Payload: out, PTSMicros: uint64(pts - c.basePTS), IDR: key}
-	f.release = c.releaser(out)
+	f.OnRelease = c.releaser(out)
 	select {
 	case c.frames <- f:
 		if key {

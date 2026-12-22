@@ -182,7 +182,7 @@ An earlier capture of a mostly dark editor screen gave the same pattern: 38.1 dB
 - **The converted picture is closer to the screen.** ScreenCaptureKit's BT.709 pixels, decoded with the BT.709 matrix and shown without a transfer conversion, are brighter than the display's own values. VideoToolbox's conversion moves them most of the way back. A client that shows the decoded RGB directly, as the Windows renderer is planned to, would look brighter than the Mac without it.
 - **Decision.** The host keeps the attachment and pays the ~2.8 ms. The probe's encode times for single frames (27–57 ms) include session start-up and are not comparable with streaming encode times.
 
-How ScreenCaptureKit and VideoToolbox each interpret BT.709 is not established; the difference looks like a transfer-function mismatch. A capture colour space and session tags that agree, such as sRGB capture with an sRGB transfer function in the stream, might remove both the conversion and the brightness shift. That needs the same check and the Windows renderer's handling of the tags.
+How ScreenCaptureKit and VideoToolbox each interpret BT.709 is not established; the difference looks like a transfer-function mismatch. A capture colour space and session tags that agree, such as sRGB capture with an sRGB transfer function in the stream, might remove both the conversion and the brightness shift. That needs the same check and the Windows renderer's handling of the tags. The first Windows session confirmed a [visible fault in dark tones](lan-streaming.md#dark-tones-are-too-light), and the host now uses the sRGB settings.
 
 ### CPU criterion conflict
 

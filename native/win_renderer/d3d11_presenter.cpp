@@ -23,12 +23,18 @@ void D3D11Presenter::SetError(std::string &error, const char *operation, HRESULT
     std::snprintf(buffer, sizeof(buffer), "%s failed (HRESULT 0x%08lx)", operation,
                   static_cast<unsigned long>(hr));
     error = buffer;
-    if ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) && device_) {
-        const HRESULT reason = device_->GetDeviceRemovedReason();
-        std::snprintf(buffer, sizeof(buffer), "%s; device removal reason 0x%08lx", error.c_str(),
-                      static_cast<unsigned long>(reason));
-        error = buffer;
-    }
+    DeviceRemoved(error);
+}
+
+bool D3D11Presenter::DeviceRemoved(std::string &error) const {
+    const HRESULT reason = device_ ? device_->GetDeviceRemovedReason() : S_OK;
+    if (SUCCEEDED(reason))
+        return false;
+    char buffer[64]{};
+    std::snprintf(buffer, sizeof(buffer), "; device removal reason 0x%08lx",
+                  static_cast<unsigned long>(reason));
+    error += buffer;
+    return true;
 }
 
 bool D3D11Presenter::Initialize(HWND hwnd, bool vsync, bool integer_scale, std::string &error) {

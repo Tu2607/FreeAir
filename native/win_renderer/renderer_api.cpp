@@ -15,6 +15,7 @@ extern "C" {
 #include <libavutil/hwcontext_d3d11va.h>
 }
 
+static_assert(sizeof(RendererConfig) == 24, "RendererConfig ABI size changed");
 static_assert(sizeof(RendererStats) == 72, "RendererStats ABI size changed");
 
 struct RendererHandle {
@@ -48,7 +49,7 @@ void StoreError(RendererHandle *h, const std::string &value) {
 }
 int CopyError(const std::string &value, char *out, int len) {
     if (!out || len <= 0)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     const size_t n = std::min(value.size(), static_cast<size_t>(len - 1));
     std::memcpy(out, value.data(), n);
     out[n] = '\0';
@@ -82,7 +83,7 @@ void RemovePrefix(RendererHandle *h, size_t count, bool count_drops) {
 int PresentFrame(RendererHandle *h, AVFrame *frame, bool queue_frame, size_t queue_index) {
     if (!frame) {
         StoreError(h, "Unknown frame_id");
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     auto *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
     const uint32_t slice =
@@ -96,7 +97,7 @@ int PresentFrame(RendererHandle *h, AVFrame *frame, bool queue_frame, size_t que
             .count();
     if (result < 0) {
         StoreError(h, error);
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     if (result > 0)
         return 1; // Keep queued reference and ID for retry.
@@ -149,14 +150,14 @@ extern "C" FA_API RendererHandle *RendererCreate(void *hwnd, const RendererConfi
 
 extern "C" FA_API int RendererConfigureStream(RendererHandle *h, uint32_t width, uint32_t height) {
     if (!h)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     std::lock_guard<std::mutex> lock(h->mutex);
     if (width == 0 || height == 0 || width > 2560 || height > 1440) {
         StoreError(h, "Configured dimensions must be within 1..2560x1440");
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     if (!h->decoder.Configure(width, height, h->error))
-        return -1;
+        return RENDERER_ERROR_FATAL;
     ClearQueued(h, true);
     h->last_decoded_id = 0;
     return 0;
@@ -165,17 +166,17 @@ extern "C" FA_API int RendererConfigureStream(RendererHandle *h, uint32_t width,
 extern "C" FA_API int RendererDecode(RendererHandle *h, const uint8_t *data, uint32_t len, uint64_t frame_id,
                                      uint32_t flags) {
     if (!h)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     std::lock_guard<std::mutex> lock(h->mutex);
     if (!data || len == 0 || len > 8u * 1024u * 1024u || (flags & ~7u)) {
         StoreError(h, "Invalid input length or decode flags");
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     const bool flush = (flags & RENDERER_DECODE_FLUSH) != 0;
     const bool reference_only = (flags & RENDERER_DECODE_REFERENCE_ONLY) != 0;
     if (!reference_only && (!frame_id || (!flush && frame_id <= h->last_decoded_id))) {
         StoreError(h, "frame_id must be nonzero and strictly increasing");
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     if (flush) {
         ClearQueued(h, true);
@@ -185,14 +186,17 @@ extern "C" FA_API int RendererDecode(RendererHandle *h, const uint8_t *data, uin
     AVFrame *frame = h->decode_frame;
     std::string error;
     const auto start = std::chrono::steady_clock::now();
-    const int result = h->decoder.Decode(data, len, (flags & RENDERER_DECODE_KEYFRAME) != 0, frame, error);
+    int result = h->decoder.Decode(data, len, (flags & RENDERER_DECODE_KEYFRAME) != 0, frame, error);
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start)
             .count();
     if (result < 0) {
+        // FFmpeg reports a lost device as an ordinary decode error.
+        if (h->presenter.DeviceRemoved(error))
+            result = RENDERER_ERROR_FATAL;
         StoreError(h, error);
         av_frame_unref(frame);
-        return -1;
+        return result;
     }
     h->decode_us.fetch_add(static_cast<uint64_t>(elapsed), std::memory_order_relaxed);
     h->decoded.fetch_add(1, std::memory_order_relaxed);
@@ -217,7 +221,7 @@ extern "C" FA_API int RendererDecode(RendererHandle *h, const uint8_t *data, uin
 
 extern "C" FA_API int RendererPresent(RendererHandle *h, uint64_t frame_id) {
     if (!h)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     std::lock_guard<std::mutex> lock(h->mutex);
     if (frame_id == 0) {
         if (!h->last_presented || !h->last_presented->data[0])
@@ -232,7 +236,7 @@ extern "C" FA_API int RendererPresent(RendererHandle *h, uint64_t frame_id) {
         }
     if (index == h->count) {
         StoreError(h, "Unknown or already presented frame_id");
-        return -1;
+        return RENDERER_ERROR_FATAL;
     }
     RemovePrefix(h, index, true);
     return PresentFrame(h, h->queued[0], true, 0);
@@ -248,9 +252,9 @@ extern "C" FA_API int RendererDecodeAndPresent(RendererHandle *h, const uint8_t 
 
 extern "C" FA_API int RendererResize(RendererHandle *h, uint32_t width, uint32_t height) {
     if (!h)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     std::string error;
-    return h->presenter.Resize(width, height, error);
+    return h->presenter.Resize(width, height, error) < 0 ? RENDERER_ERROR_FATAL : 0;
 }
 
 extern "C" FA_API void RendererGetStats(const RendererHandle *h, RendererStats *out) {
@@ -275,7 +279,7 @@ extern "C" FA_API void RendererGetStats(const RendererHandle *h, RendererStats *
 
 extern "C" FA_API int RendererLastError(const RendererHandle *h, char *err_buf, int err_buf_len) {
     if (!h)
-        return -1;
+        return RENDERER_ERROR_FATAL;
     std::lock_guard<std::mutex> lock(h->mutex);
     return CopyError(h->error, err_buf, err_buf_len);
 }

@@ -22,6 +22,7 @@ class HardwareDecoder {
 
     bool Initialize(ID3D11Device *device, uint32_t width, uint32_t height, std::string &error);
     bool Configure(uint32_t width, uint32_t height, std::string &error);
+    // Returns 0 or a RENDERER_ERROR code from renderer_api.h.
     int Decode(const uint8_t *data, uint32_t length, bool keyframe, AVFrame *output, std::string &error);
     void Flush();
     void Release() noexcept;
@@ -40,6 +41,7 @@ class HardwareDecoder {
     uint32_t height_ = 0;
     freeair::Pool pool_ = freeair::Pool::Undecided;
     bool format_valid_ = false;
+    bool format_rejected_ = false;
 #ifdef FA_POOL_TRACE
     bool report_pool_ = false;
 #endif

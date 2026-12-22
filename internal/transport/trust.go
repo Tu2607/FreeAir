@@ -137,18 +137,7 @@ func (d *Device) tlsConfig(server, pair bool) (*tls.Config, error) {
 		if pair {
 			return nil
 		}
-		pub := cert.PublicKey.(ed25519.PublicKey)
-		pin, err := d.pins.Load()
-		if errors.Is(err, ErrNotFound) {
-			return ErrUntrustedPeer
-		}
-		if err != nil {
-			return fmt.Errorf("load peer pin: %w", err)
-		}
-		if len(pin) != ed25519.PublicKeySize || !bytes.Equal(pub, pin) {
-			return ErrUntrustedPeer
-		}
-		return nil
+		return d.checkPin(cert.PublicKey.(ed25519.PublicKey))
 	}
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
@@ -313,6 +302,19 @@ func (d *Device) checkApprovalPin(publicKey ed25519.PublicKey) error {
 	return nil
 }
 
+// checkPin confirms that the saved pin is still this peer's key. A missing,
+// changed or unreadable pin gives ErrUntrustedPeer.
+func (d *Device) checkPin(peer ed25519.PublicKey) error {
+	pin, err := d.pins.Load()
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: load peer pin: %w", ErrUntrustedPeer, err)
+	}
+	if err != nil || len(pin) != ed25519.PublicKeySize || !bytes.Equal(peer, pin) {
+		return ErrUntrustedPeer
+	}
+	return nil
+}
+
 // admit rechecks the current pin after TLS, then reserves the single viewer
 // slot. The returned release function is idempotent.
 func (d *Device) admit(conn *quic.Conn) (func(), error) {
@@ -336,15 +338,8 @@ func (d *Device) admit(conn *quic.Conn) (func(), error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	pin, err := d.pins.Load()
-	if errors.Is(err, ErrNotFound) {
-		return nil, ErrUntrustedPeer
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load peer pin: %w", err)
-	}
-	if len(pin) != ed25519.PublicKeySize || !bytes.Equal(peer, pin) {
-		return nil, ErrUntrustedPeer
+	if err := d.checkPin(peer); err != nil {
+		return nil, err
 	}
 	if d.active != nil {
 		return nil, ErrViewerActive
@@ -372,7 +367,7 @@ func (d *Device) Forget() error {
 		d.active = nil
 		d.mu.Unlock()
 		if active != nil {
-			return active.CloseWithError(0, "peer trust revoked")
+			closeConn(active, ErrUntrustedPeer)
 		}
 		return nil
 	}
@@ -392,7 +387,7 @@ func (d *Device) Forget() error {
 	d.active = nil
 	d.mu.Unlock()
 	if active != nil {
-		return active.CloseWithError(0, "peer trust revoked")
+		closeConn(active, ErrUntrustedPeer)
 	}
 	return nil
 }

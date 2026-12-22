@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>FreeAir test pattern</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; }
+  #help {
+    position: fixed; right: 8px; bottom: 8px; padding: 8px 12px;
+    font: 13px/1.5 monospace; color: #fff; background: #333; border: 1px solid #888;
+    white-space: pre;
+  }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div id="help">C  checkerboard and text
+S  color swatches
+B  motion bar
+R  reset frame counter
+F  fullscreen
+H  hide or show this help</div>
+<script>
+"use strict";
+// The canvas holds one pixel per device pixel, so every size below is in device
+// pixels and 1-pixel detail is never resampled. Use 100% browser zoom.
+const canvas = document.getElementById("screen");
+const help = document.getElementById("help");
+const ctx = canvas.getContext("2d", { alpha: false });
+const show = { checker: true, swatches: true, bar: true };
+let width = 0, height = 0, frame = 0, detail = null;
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  width = Math.round(window.innerWidth * ratio);
+  height = Math.round(window.innerHeight * ratio);
+  canvas.width = width;
+  canvas.height = height;
+  // The CSS size maps the backing store exactly onto device pixels.
+  canvas.style.width = width / ratio + "px";
+  canvas.style.height = height / ratio + "px";
+  detail = drawDetail();
+}
+
+// drawDetail renders the static parts once: the checkerboard, small monospace
+// text and the colored text for the chroma check.
+function drawDetail() {
+  const layer = document.createElement("canvas");
+  layer.width = width;
+  layer.height = Math.max(1, Math.floor(height * 0.55));
+  const c = layer.getContext("2d", { willReadFrequently: true });
+  const margin = 16;
+  const half = Math.floor((width - 3 * margin) / 2);
+  const tall = layer.height - margin;
+  if (half < 64 || tall < 64) return layer;
+
+  if (show.checker) {
+    const board = c.createImageData(Math.floor(half / 2), tall);
+    for (let y = 0; y < board.height; y++) {
+      for (let x = 0; x < board.width; x++) {
+        const i = 4 * (y * board.width + x);
+        const v = (x + y) % 2 ? 255 : 0;
+        board.data[i] = board.data[i + 1] = board.data[i + 2] = v;
+        board.data[i + 3] = 255;
+      }
+    }
+    c.putImageData(board, margin, 0);
+    const left = margin * 2 + board.width;
+    const area = margin + half - left;
+    text(c, left, 0, area, Math.floor(tall / 2), "#fff", "#000");
+    text(c, left, Math.floor(tall / 2), area, Math.floor(tall / 2), "#000", "#fff");
+  }
+
+  if (show.swatches) {
+    const colors = [
+      ["#f00", "#000"], ["#0f0", "#000"], ["#00f", "#000"],
+      ["#f00", "#00f"], ["#f00", "#0f0"], ["#00f", "#fff"],
+    ];
+    const each = Math.floor(tall / colors.length);
+    colors.forEach(([fg, bg], i) => {
+      const x = margin * 2 + half, y = i * each;
+      text(c, x, y, Math.floor(half * 0.75), each - 4, fg, bg);
+      // Alternating 1-pixel columns: 4:2:0 cannot keep their colors apart.
+      for (let col = 0; col < Math.floor(half * 0.25) - 8; col++) {
+        c.fillStyle = col % 2 ? bg : fg;
+        c.fillRect(x + Math.floor(half * 0.75) + 8 + col, y, 1, each - 4);
+      }
+    });
+  }
+  return layer;
+}
+
+// text fills a box with small monospace lines. Antialiasing is removed by
+// thresholding, so every pixel is exactly one of the two colors.
+function text(c, x, y, w, h, fg, bg) {
+  if (w < 1 || h < 1) return;
+  const box = document.createElement("canvas");
+  box.width = w;
+  box.height = h;
+  const b = box.getContext("2d", { willReadFrequently: true });
+  b.fillStyle = "#000";
+  b.fillRect(0, 0, w, h);
+  b.fillStyle = "#fff";
+  b.font = "12px Menlo, Consolas, monospace";
+  b.textBaseline = "top";
+  const sample = "Il1| O0 rn m {}[]() .,;: the quick brown fox 0123456789 ";
+  for (let row = 0; row * 14 + 14 <= h; row++) {
+    b.fillText(sample.repeat(Math.ceil(w / 200) + 1), 2, row * 14 + 1);
+  }
+  const image = b.getImageData(0, 0, w, h);
+  const on = rgb(fg), off = rgb(bg);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const color = image.data[i] > 110 ? on : off;
+    image.data[i] = color[0];
+    image.data[i + 1] = color[1];
+    image.data[i + 2] = color[2];
+  }
+  c.putImageData(image, x, y);
+}
+
+// rgb reads a short #rgb color.
+function rgb(color) {
+  return [1, 2, 3].map(i => parseInt(color[i], 16) * 17);
+}
+
+function draw(now) {
+  frame++;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, width, height);
+
+  // Milliseconds on the local wall clock, wrapping every 100 seconds.
+  const ms = Math.floor(performance.timeOrigin + now) % 100000;
+  const clock = String(Math.floor(ms / 1000)).padStart(2, "0") + "." + String(ms % 1000).padStart(3, "0");
+  const size = Math.floor(Math.min(width / 9, height * 0.17));
+  ctx.font = "bold " + size + "px Menlo, Consolas, monospace";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(clock, 16, 16);
+  ctx.fillStyle = "#ff0";
+  ctx.fillText("#" + String(frame % 100000).padStart(5, "0"), width / 2 + 16, 16);
+
+  // The bar advances a fixed step per frame, so a skipped frame shows as a jump.
+  const top = 24 + size;
+  const tall = Math.max(24, Math.floor(height * 0.12));
+  if (show.bar) {
+    const step = width / 120; // one crossing every two seconds at 60 fps
+    const x = Math.floor((frame % 120) * step);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(x, top, Math.ceil(step), tall);
+    for (let i = 0; i <= 10; i++) {
+      ctx.fillStyle = "#888";
+      ctx.fillRect(Math.floor(i * (width - 1) / 10), top + tall, 1, 12);
+    }
+  }
+  ctx.drawImage(detail, 0, height - detail.height);
+  requestAnimationFrame(draw);
+}
+
+window.addEventListener("keydown", event => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  switch (event.key.toLowerCase()) {
+    case "c": show.checker = !show.checker; detail = drawDetail(); break;
+    case "s": show.swatches = !show.swatches; detail = drawDetail(); break;
+    case "b": show.bar = !show.bar; break;
+    case "r": frame = 0; break;
+    case "h": help.hidden = !help.hidden; break;
+    case "f":
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+      break;
+  }
+});
+window.addEventListener("resize", resize);
+resize();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

@@ -356,3 +356,105 @@ func TestStartupFailureOrClose(t *testing.T) {
 		}
 	}
 }
+
+// startup drives start with a fake platform whose steps take the given times.
+type startup struct {
+	list, open time.Duration
+	listErr    error
+	openErr    error
+	limit      time.Duration // the wait that list was allowed
+	opened     int
+	h          *harness
+}
+
+func (s *startup) start(ctx context.Context) (*Capturer, error) {
+	s.h = newHarness()
+	return start(ctx, Options{FPS: 60, BitrateMbps: 100},
+		func(limit time.Duration) ([]Display, error) {
+			s.limit = limit
+			time.Sleep(s.list)
+			return []Display{{Width: 2560, Height: 1440, Main: true}}, s.listErr
+		},
+		func(_ Display, w, h int, scale bool) (*Capturer, error) {
+			s.opened++
+			time.Sleep(s.open)
+			if s.openErr != nil {
+				return nil, s.openErr
+			}
+			return s.h.Capturer, nil
+		})
+}
+
+func TestStartContextSharesOneBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		begin := time.Now()
+		time.Sleep(time.Second)
+		s := &startup{list: 4 * time.Second, open: 3 * time.Second}
+		c, err := s.start(ctx)
+		if err != nil || s.limit != 9*time.Second || s.opened != 1 {
+			t.Fatalf("limit %v, opened %d: %v", s.limit, s.opened, err)
+		}
+		defer c.Close()
+		// The first frame gets only the two seconds that are left.
+		if _, err = c.Next(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) != 10*time.Second {
+			t.Fatalf("Next after %v: %v", time.Since(begin), err)
+		}
+	})
+}
+
+func TestStartContextEnds(t *testing.T) {
+	failed := errors.New("native failure")
+	tests := map[string]struct {
+		s             startup
+		cancel        time.Duration // 0 leaves the 10 s deadline to expire
+		want          error
+		opened, stops int
+	}{
+		"already cancelled":    {startup{}, -1, context.Canceled, 0, 0},
+		"late list":            {startup{list: 11 * time.Second}, 0, context.DeadlineExceeded, 0, 0},
+		"native list timeout":  {startup{list: 10 * time.Second, listErr: failed}, 0, context.DeadlineExceeded, 0, 0},
+		"list failure":         {startup{listErr: failed}, 0, failed, 0, 0},
+		"late success":         {startup{list: 5 * time.Second, open: 6 * time.Second}, 0, context.DeadlineExceeded, 1, 1},
+		"success after cancel": {startup{open: 3 * time.Second}, time.Second, context.Canceled, 1, 1},
+		"late failure":         {startup{open: 11 * time.Second, openErr: failed}, 0, context.DeadlineExceeded, 1, 0},
+		"failure":              {startup{openErr: failed}, 0, failed, 1, 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				if tt.cancel < 0 {
+					cancel()
+				} else if tt.cancel > 0 {
+					time.AfterFunc(tt.cancel, cancel)
+				}
+				c, err := tt.s.start(ctx)
+				if c != nil || !errors.Is(err, tt.want) {
+					t.Fatalf("start = %v, %v, want %v", c, err, tt.want)
+				}
+				if tt.s.opened != tt.opened || int(tt.s.h.stops.Load()) != tt.stops {
+					t.Fatalf("opened %d stopped %d, want %d %d", tt.s.opened, tt.s.h.stops.Load(), tt.opened, tt.stops)
+				}
+			})
+		})
+	}
+}
+
+func TestStartWithoutDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &startup{list: 9 * time.Second, open: 30 * time.Second}
+		c, err := s.start(context.Background())
+		if err != nil || s.limit != 10*time.Second {
+			t.Fatalf("limit %v: %v", s.limit, err)
+		}
+		defer c.Close()
+		// Recording still allows 10 s for the first frame after setup.
+		begin := time.Now()
+		if _, err = c.Next(t.Context()); err == nil || time.Since(begin) != 10*time.Second {
+			t.Fatalf("Next after %v: %v", time.Since(begin), err)
+		}
+	})
+}

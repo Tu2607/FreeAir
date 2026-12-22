@@ -31,12 +31,15 @@ typedef struct {
 int faCheckAccess(void);
 
 // faDisplays fills out with the main display first and returns the count,
-// or -1 with err set.
-int faDisplays(FADisplay *out, int max, char *err);
+// or -1 with err set. It waits at most limitNs for macOS. If content is not
+// NULL it receives the lookup for faStart; free it with faReleaseContent.
+int faDisplays(int64_t limitNs, FADisplay *out, int max, void **content, char *err);
+void faReleaseContent(void *content);
 
-// faStart prepares encoding and requests asynchronous capture. It returns an opaque capture, or NULL
-// with err set. Callbacks into Go identify the capture by handle.
-void *faStart(uintptr_t handle, uint32_t displayID, int32_t width, int32_t height, int32_t scale, int32_t fps,
+// faStart prepares encoding and requests asynchronous capture of a display
+// from content. It returns an opaque capture, or NULL with err set. Callbacks
+// into Go identify the capture by handle.
+void *faStart(uintptr_t handle, void *content, uint32_t displayID, int32_t width, int32_t height, int32_t scale, int32_t fps,
               int32_t bitrateMbps, char *err);
 
 // faRefresh asks for a forced IDR of the latest capture.

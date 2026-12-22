@@ -222,7 +222,7 @@ func replay(t *testing.T, kind string, full bool) (time.Duration, bool) {
 	})
 	done := make(chan error, 1)
 	go func() { done <- b.view(ctx, client, testHello, decoder) }()
-	e := a.host(ctx, server, src)
+	e := a.host(ctx, server, src, func() {})
 	cancel()
 	v := <-done
 	if e != nil {

@@ -23,6 +23,8 @@ class D3D11Presenter {
     int Resize(uint32_t width, uint32_t height, std::string &error);
     int Present(ID3D11Texture2D *texture, uint32_t slice, uint32_t visible_width, uint32_t visible_height,
                 std::string &error);
+    // Appends the reason to error if the device has been removed or reset.
+    bool DeviceRemoved(std::string &error) const;
     bool minimized() const noexcept { return minimized_; }
     ID3D11Device *device() const noexcept { return device_; }
     ID3D11DeviceContext *context() const noexcept { return context_; }

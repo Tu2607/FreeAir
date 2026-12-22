@@ -52,7 +52,7 @@ Implement and verify in strict sequential order. Do not move to the next milesto
     ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,pix_fmt,width,height,has_b_frames,color_primaries,color_transfer,color_space,color_range test.h265
     ffprobe -v error -show_entries frame=pict_type,key_frame -of csv test.h265 | sort | uniq -c
     ```
-    Expect `hevc`, `Main 10`, `yuv420p10le`, the exact native display size, `has_b_frames=0`, BT.709 `tv` range and only `I` and `P` frames. The recording plays in `ffplay`.
+    Expect `hevc`, `Main 10`, `yuv420p10le`, the exact native display size, `has_b_frames=0`, BT.709 primaries and matrix, the `iec61966-2-1` (sRGB) transfer function, `tv` range and only `I` and `P` frames. The recording plays in `ffplay`.
   - Repeat with `--resolution 1080p` and `720p`. Check the dimensions and that `ffplay` shows the whole desktop.
   - Confirm hardware encoding: `freeair-host` stays under 25% of one core in `top` (%CPU, where 100% is one core) at 1440p60 during continuous motion, sampled with `top -l 30 -s 1 -pid <pid>` while recording. The system's encoder and capture processes are not counted. Record the host's statistics, including 60 fps capture, and its peak memory.
 ### Milestone 3: Windows Native Renderer DLL (`native/win_renderer`)
@@ -81,12 +81,17 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
 3. Check sharp 1:1 text at native size, F11 and Alt+Enter, aspect fit, minimize and restore. Esc advances to the next size. Without `--loop`, resize at EOF to verify the final image persists. Confirm Nvidia Video Decode activity in Task Manager. Record [measurements](research/windows-renderer.md) including memory during looping and resize. Delete private recordings when finished.
 
 ### Milestone 4: End-to-End Go Client & LAN Streaming (`cmd/client` + `internal/clientwin`)
-- Implement `window_windows.go`, `renderer_windows.go`, and `cmd/client/main.go`.
+- Implement [spec 006](specs/006-lan-streaming.md). Record results in [LAN streaming](research/lan-streaming.md).
+- **In-process session on the Mac:** join the real host source, transport and playback scheduler with a fake screen and renderer. Use an address assigned to the Mac and a free UDP port. macOS may ask to allow incoming connections.
+  ```sh
+  FREEAIR_E2E=192.168.1.50:50001 go test -race -count=1 -v -run EndToEnd ./cmd/host
+  ```
+- **On Windows, before streaming:** rebuild the DLL, run CTest and `renderer_smoke.exe <recording> --self-test`, then run `go test -count=1 ./internal/credstore ./internal/clientwin ./cmd/client`. [Prebuilt tests](DEVELOPMENT.md#testing-on-a-pc-without-go) work on a PC without Go.
 - **Verification (Mac → Windows over LAN):**
   - `go build ./cmd/client` succeeds on Windows without `cgo` (`CGO_ENABLED=0`).
   - Use [pairing mode](ARCHITECTURE.md#command-line-interface) on real devices. Compare fingerprints with `--verbose`, approve locally and reconnect. Also test the standard prompt without fingerprints. Restart both applications and verify automatic authentication. Forget the receiver on the Mac and verify the active stream stops and the old key cannot reconnect. Check logs for secret disclosure.
   - Verify key protection in Keychain and current-user DPAPI. Reject an unsupported 4K source without silently downscaling it.
-  - Client connects to host over a single UDP port, negotiates native resolution, and sustains 60 fps during continuous motion.
+  - Connect over a single UDP port and negotiate native resolution. Run continuous motion at the 60 fps setting and record sustained presentation FPS and drops. Use the first integrated run to establish a performance baseline. Numerical performance goals guide tuning and do not gate Milestone 4.
   - Visual 1:1 check: display a 1-pixel checkerboard / sharp monospace text test pattern on macOS and confirm zero scaling blur on the Windows client.
   - Inject loss during motion and on the last update before idle. Verify the latest correct picture appears without further input. Target recovery within 250 ms of restored connectivity for a live session. Record whether QUIC repair or a fresh IDR restored playback. Test reconnection after session timeout separately.
   - Confirm the host observes the final presented frame ID after a single update followed by idle.
@@ -96,10 +101,12 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
 ## Latency and soak test
 
 1. On wired gigabit LAN, film the Mac and PC together showing the same changing counter. Record display refresh rates, camera frame rate, resolution, workload and sample count. Report median and p95 glass-to-glass delay. Target under 50 ms at 60 fps with the default one-frame delay. Test under 16 ms as a stretch goal only at `--buffer-frames 0`.
-2. Mirror continuously for at least one hour at default settings. Establish a baseline after warm-up. Repeat comparable motion and typing workloads periodically. Track latency, queue depth and age, process memory, GPU memory and goroutine counts on the applicable hosts.
+2. Mirror continuously for at least one hour at default settings. Repeat the same motion and typing/idle sequence during minutes 5–10 (baseline), 25–30 and 55–60. Compare like workloads separately. Record latency, queue depth and age, FPS, drops, CPU usage, process and GPU memory, and goroutine counts for each window.
    Compare each application with the [memory budget](ARCHITECTURE.md#memory-budget). Record steady-state and peak usage during normal playback and GOP replacement. Document the counters used, avoid double-counting shared surfaces and flag any unmeasured native or GPU allocations.
-3. Introduce repeated temporary network impairments within the live session. After each, record time to the first correct image separately from time to baseline latency. Verify automatic recovery without restarting or replaying a growing backlog.
-4. Compare equivalent healthy periods before and after each hitch and at the end. Fail for sustained latency drift, persistent extra queueing or unbounded resource growth. Verify session resources are released on disconnect.
+3. Introduce at least three temporary network impairments between measurement windows. After each, record time to the first correct image separately from time to baseline latency. Verify automatic recovery without restarting or replaying a growing backlog. Record any recovery that extends into the next window.
+4. Compare the three windows and check post-startup and post-hitch latency against an independent healthy run under matching conditions. This catches fixed playback lag as well as accumulating delay. Verify session resources are released on disconnect.
+5. Fail for a crash, deadlock, unexpected disconnect, failed recovery, missing final update, persistent added delay or backlog, accumulating latency, confirmed resource leak or incomplete teardown.
+6. Investigate suspicious trends before acceptance. For example, if memory or goroutine counts increase across both comparisons, inspect the time series and repeat the workload to distinguish a stable allocation plateau from continued growth. Document the evidence and keep acceptance pending while a trend remains unexplained. Use the first successful integrated run as the baseline for future regression limits.
 
 ## QUIC recovery baseline
 

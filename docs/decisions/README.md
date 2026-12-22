@@ -28,10 +28,22 @@ ScreenCaptureKit delivers nothing while the desktop is idle, so a flag applied t
 
 VideoToolbox's low-latency mode halved the measured encode time at 1440p compared with standard real-time mode. In exchange, the host cannot confirm hardware use or peak data-rate limits from the session. Requiring the hardware encoder at session creation keeps the [hardware-only rule](../PROJECT.md#outside-the-mvp), and the bounded queues limit bursts. See the [macOS host design](../ARCHITECTURE.md#macos-host).
 
-## Keep VideoToolbox's colour conversion
+## Capture and encode in sRGB
 
-ScreenCaptureKit tags its BT.709 buffers with a `CGColorSpace`, while the encoder session sets BT.709 primaries, transfer function and matrix. VideoToolbox converts every frame between the two, which costs about 2.8 ms of the ~12 ms encode time at 1440p. Removing the attachment skips the conversion, but the encoded picture then comes out brighter than the screen. The host keeps the conversion for correct colour. A capture colour space and stream tags that agree might remove the cost later. See the [colour check](../research/macos-capture-encode.md#colour-check).
+The host first captured in BT.709 and kept VideoToolbox's colour conversion, because removing it made the picture [brighter than the screen](../research/macos-capture-encode.md#colour-check). The first Windows session showed that dark tones were still [too light](../research/lan-streaming.md#dark-tones-are-too-light). The host now captures in sRGB and declares the sRGB transfer function, with BT.709 primaries and matrix. The Windows renderer shows the decoded RGB without a transfer conversion, so it needed no change. ScreenCaptureKit produces BT.601 pixels without a matrix tag, so the host tags them and lets VideoToolbox convert them to BT.709. Skipping that conversion would save about 2 ms, but needs a BT.601 stream and a renderer change. The result was [confirmed on the PC](../research/lan-streaming.md#dark-tones-are-too-light).
 
 ## Separate decode from presentation
 
 Skipping a frame on screen can still require decoding it for the next update. The [renderer](../ARCHITECTURE.md#windows-renderer) therefore exposes separate operations. One compressed copy lets the caller immediately reuse transport buffers while decoded pixels remain on the GPU. The [Windows comparison](../research/windows-renderer.md#005-windows-desktop-comparison) measured a 180.32 MiB reduction in dedicated memory with a smaller decoder pool while preserving those references.
+
+## Schedule playback from the smallest recent arrival offset
+
+The client estimates the host's clock from the smallest arrival offset over the last 2 seconds or 120 pictures. Anchoring to the first picture instead would turn a slow first decode into permanent delay. A rolling minimum also follows clock drift without a separate correction. The cost is up to about 2 seconds to adopt a lasting increase in network delay. See [playback timing](../ARCHITECTURE.md#playback-timing).
+
+## Reconnect by rerunning the client
+
+A lost session ends with an explanation, and the user starts the client again. Every connection already needs a full handshake, and automatic retry would add states to test around revocation and renderer failure. The host keeps listening, so only the PC needs attention. After a lost close, the host can report busy for about 8 seconds.
+
+## Keep the Mac identity in the login Keychain
+
+An unsigned Go binary cannot use the Data Protection Keychain, which needs a signing entitlement. The login Keychain protects the key without one. The trade-off is that macOS can ask for access again after a rebuild. See [device trust](../ARCHITECTURE.md#device-trust).

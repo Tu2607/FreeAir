@@ -1,6 +1,6 @@
 # Windows renderer verification
 
-Milestone 3 remains open. See [spec 004](../specs/004-windows-renderer.md), the [renderer design](../ARCHITECTURE.md#windows-renderer), [build instructions](../DEVELOPMENT.md#building-the-renderer) and [test procedure](../TESTING.md#milestone-3-windows-native-renderer-dll-nativewin_renderer).
+Milestone 3 closed on 2026-12-21. See [spec 004](../specs/004-windows-renderer.md), the [renderer design](../ARCHITECTURE.md#windows-renderer), [build instructions](../DEVELOPMENT.md#building-the-renderer) and [test procedure](../TESTING.md#milestone-3-windows-native-renderer-dll-nativewin_renderer).
 
 ## Local results
 
@@ -162,3 +162,9 @@ The operator reported at most 15 seconds of application switching over the 30-mi
 The [005 amendment](../specs/005-reference-memory.md#approved-amendment--promote-the-measured-configuration) promoted one-reference encoding and conditional pool selection. The default Mac recorder built. Go vet and race tests passed. A temporary hardware probe used the promoted encoder properties on synthetic BGRA input. The portable selector chose the compact pool for 720p, 1080p and 1440p VideoToolbox output and the standard pool for a larger-reference x265 stream. AddressSanitizer and UndefinedBehaviorSanitizer reported no errors during classification or prefix truncation tests. Both portable Release CTest cases passed.
 
 LLVM-MinGW 20261215 cross-built Windows x64 Release with diagnostics off and on. The current FFmpeg n8.1 shared development archive (SHA-256 57debb6c20f70bc884c2167a2b2a0ece861ec5baef7b27d4d0a7770444523a05) differed from the earlier kit. The Windows measurements above cover the fixed eight-surface experiment. Native Windows execution of the automatic selector remains unverified.
+
+## Milestone 3 closeout
+
+Milestone 3 was accepted on the recorded hardware playback, pressure and soak results. The [original measurement gaps](#fullscreen-results-and-outstanding-measurements) remain documented, including missing driver, kit, CPU and debug-layer results.
+
+Milestone 4 owns [native verification of automatic pool selection](../specs/006-lan-streaming.md#acceptance). Confirm that the integrated Windows client selects the eight-surface pool for the promoted one-reference stream. The fixed-pool tests above establish no result for automatic selection.

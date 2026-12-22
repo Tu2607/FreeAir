@@ -51,7 +51,7 @@ func (g *gopWriter) retire() {
 // work before taking ownership, even if an old stream has exhausted credit.
 type Sender struct {
 	conn         *quic.Conn
-	control      *quic.Stream
+	control      controlStream
 	hello        proto.Hello
 	config       proto.SessionConfig
 	last         uint64
@@ -61,7 +61,7 @@ type Sender struct {
 	broken       atomic.Bool
 }
 
-func newSender(c *quic.Conn, control *quic.Stream, h proto.Hello, cfg proto.SessionConfig) *Sender {
+func newSender(c *quic.Conn, control controlStream, h proto.Hello, cfg proto.SessionConfig) *Sender {
 	return &Sender{conn: c, control: control, hello: h, config: cfg, refresh: make(chan struct{}, 1), failure: make(chan error, 1)}
 }
 func (s *Sender) wait(ctx context.Context) error {
@@ -111,7 +111,7 @@ func (s *Sender) Send(ctx context.Context, cfg proto.SessionConfig, f proto.Fram
 		if !idr || cfg.ConfigID == 0 || cfg.ConfigID != s.config.ConfigID+1 || !compatible(s.hello, cfg) {
 			return errors.New("invalid configuration change")
 		}
-		if err := s.control.SetWriteDeadline(time.Now().Add(negotiation)); err != nil {
+		if err := s.control.SetWriteDeadline(time.Now().Add(configWriteTimeout)); err != nil {
 			return err
 		}
 		if err := proto.WriteControl(s.control, cfg); err != nil {

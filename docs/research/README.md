@@ -18,4 +18,8 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 ## Windows playback
 
-[Windows renderer verification](windows-renderer.md) separates portable and cross-build checks from the pending PC measurements.
+[Windows renderer verification](windows-renderer.md) records the Milestone 3 hardware results and [verification carried into Milestone 4](windows-renderer.md#milestone-3-closeout).
+
+## LAN streaming
+
+[LAN streaming validation](lan-streaming.md) tracks the Milestone 4 automated results and the hardware checks still to run.

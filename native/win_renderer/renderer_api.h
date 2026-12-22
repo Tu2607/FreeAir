@@ -28,6 +28,14 @@ enum {
     RENDERER_DECODE_FLUSH = 1u << 2,
 };
 
+// Negative results of every function that returns int.
+enum {
+    // A damaged picture or missing reference. Decoding a fresh IDR can recover.
+    RENDERER_ERROR_RECOVERABLE = -1,
+    // A lost device, unsupported format, failed configuration or presentation, or invalid API use.
+    RENDERER_ERROR_FATAL = -2,
+};
+
 typedef struct RendererConfig {
     uint32_t width;
     uint32_t height;
@@ -55,6 +63,7 @@ typedef struct RendererStats {
 // Resize and stats may run concurrently. Stop all callers before destruction.
 // Input belongs to the caller and may be reused immediately after Decode.
 // Presentation returns 0 on success, 1 when skipped (retryable), negative on error.
+// Only decoding returns RENDERER_ERROR_RECOVERABLE. All other failures are fatal.
 // Frame ID zero redraws the last successful presentation.
 FA_API RendererHandle *RendererCreate(void *hwnd, const RendererConfig *cfg, char *err_buf, int err_buf_len);
 FA_API int RendererConfigureStream(RendererHandle *h, uint32_t width, uint32_t height);

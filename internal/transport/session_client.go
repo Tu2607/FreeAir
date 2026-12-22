@@ -6,24 +6,27 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"freeair/pkg/proto"
 	"github.com/quic-go/quic-go"
 )
 
-const negotiation = 2 * time.Second
-const reportInterval = 250 * time.Millisecond
-
-// Decoder borrows each frame only for the duration of Decode. A nil return
-// confirms decode, not presentation. Status must be safe during Decode and
-// return an independent snapshot. Both operations must honor shutdown.
+// Decoder borrows each frame only for the duration of Decode. arrival is the
+// local monotonic time at which the complete picture was read. A nil return
+// confirms decode, not presentation. A *FatalError ends the session; any other
+// error requests recovery. Status must be safe during Decode and return an
+// independent snapshot. Transport overwrites its QueueDepth. Both operations
+// must honor shutdown.
 type Decoder interface {
-	Decode(context.Context, proto.SessionConfig, proto.Frame) error
+	Decode(ctx context.Context, cfg proto.SessionConfig, frame proto.Frame, arrival time.Time) error
 	Status() proto.Status
 }
 
 // View connects once. Reconnect by invoking View again, with fresh authentication.
+// It returns ErrHostBusy if the host refuses a second viewer, ErrUntrustedPeer
+// once trust is revoked and the cause of ctx if that ends the session.
 func (d *Device) View(ctx context.Context, addr netip.AddrPort, hello proto.Hello, decoder Decoder) (Buffers, error) {
 	s, err := clientSocket(addr)
 	if err != nil {
@@ -32,50 +35,36 @@ func (d *Device) View(ctx context.Context, addr netip.AddrPort, hello proto.Hell
 	defer s.close()
 	conn, err := d.dial(ctx, s, addr, false, quicConfig(false, false))
 	if err != nil {
-		return s.buffers, err
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		return s.buffers, closeError(err)
 	}
 	return s.buffers, d.view(ctx, conn, hello, decoder)
 }
 
 func (d *Device) view(ctx context.Context, conn *quic.Conn, hello proto.Hello, decoder Decoder) error {
-	defer conn.CloseWithError(0, "viewer closed")
-	release, err := d.admit(conn)
+	s, err := d.begin(ctx, conn)
 	if err != nil {
 		return err
 	}
-	defer release()
-	stop := context.AfterFunc(ctx, func() { conn.CloseWithError(0, "canceled") })
-	defer stop()
-	stream, err := conn.OpenStream()
-	if err != nil {
-		return err
-	}
-	if err = stream.SetDeadline(time.Now().Add(negotiation)); err != nil {
-		return err
-	}
-	if err = proto.WriteControl(stream, hello); err != nil {
-		return err
-	}
-	msg, err := proto.ReadControl(stream)
-	if err != nil {
-		return err
-	}
-	initial, ok := msg.(proto.SessionConfig)
-	if !ok || initial.ConfigID != 1 || !compatible(hello, initial) {
-		return errors.New("invalid initial session configuration")
-	}
-	if err = stream.SetDeadline(time.Time{}); err != nil {
-		return err
-	}
+	return s.finish(s.view(hello, decoder))
+}
 
+func (s *session) view(hello proto.Hello, decoder Decoder) error {
+	control, initial, err := s.requestConfig(hello)
+	if err != nil {
+		return err
+	}
 	configs := make(chan proto.SessionConfig, 1)
 	requests := make(chan proto.RequestIDR, 1)
 	reports := make(chan proto.Status, 1)
-	return session(ctx, conn,
+	var depth atomic.Uint32
+	return s.run(
 		func(ctx context.Context) error {
 			prev := initial.ConfigID
 			for {
-				msg, err := proto.ReadControl(stream)
+				msg, err := proto.ReadControl(control)
 				if err != nil {
 					return err
 				}
@@ -91,7 +80,7 @@ func (d *Device) view(ctx context.Context, conn *quic.Conn, hello proto.Hello, d
 				}
 			}
 		},
-		func(ctx context.Context) error { return controlWriter(ctx, stream, requests, reports) },
+		func(ctx context.Context) error { return controlWriter(ctx, control, requests, reports) },
 		func(ctx context.Context) error {
 			tick := time.NewTicker(reportInterval)
 			defer tick.Stop()
@@ -100,13 +89,42 @@ func (d *Device) view(ctx context.Context, conn *quic.Conn, hello proto.Hello, d
 				case <-ctx.Done():
 					return ctx.Err()
 				case <-tick.C:
-					replace(reports, decoder.Status())
+					status := decoder.Status()
+					status.QueueDepth = depth.Load()
+					replace(reports, status)
 				}
 			}
 		},
 		func(ctx context.Context) error {
-			return receive(ctx, conn, initial, configs, decoder, func(req proto.RequestIDR) { replace(requests, req) })
+			return receive(ctx, s.conn, initial, configs, decoder, &depth, func(req proto.RequestIDR) { replace(requests, req) })
 		})
+}
+
+// requestConfig sends HELLO and waits for the host to finish its setup.
+func (s *session) requestConfig(hello proto.Hello) (controlStream, proto.SessionConfig, error) {
+	var none proto.SessionConfig
+	stream, err := s.conn.OpenStream()
+	if err != nil {
+		return nil, none, err
+	}
+	if err = stream.SetDeadline(time.Now().Add(helloTimeout)); err != nil {
+		return nil, none, err
+	}
+	if err = proto.WriteControl(stream, hello); err != nil {
+		return nil, none, fmt.Errorf("send HELLO: %w", err)
+	}
+	if err = stream.SetDeadline(time.Now().Add(configReadTimeout)); err != nil {
+		return nil, none, err
+	}
+	msg, err := proto.ReadControl(stream)
+	if err != nil {
+		return nil, none, fmt.Errorf("wait for session configuration: %w", err)
+	}
+	initial, ok := msg.(proto.SessionConfig)
+	if !ok || initial.ConfigID != 1 || !compatible(hello, initial) {
+		return nil, none, errors.New("invalid initial session configuration")
+	}
+	return stream, initial, stream.SetDeadline(time.Time{})
 }
 
 // Each mailbox has a single producer and one slot. A blocked QUIC writer
@@ -159,23 +177,4 @@ func controlWriter(ctx context.Context, w io.Writer, requests <-chan proto.Reque
 			return err
 		}
 	}
-}
-
-// Cancel all session operations and unblock QUIC I/O before waiting for peers.
-func session(parent context.Context, conn *quic.Conn, ops ...func(context.Context) error) error {
-	ctx, cancel := context.WithCancel(parent)
-	done := make(chan error, len(ops))
-	for _, op := range ops {
-		go func() { done <- op(ctx) }()
-	}
-	err := <-done
-	cancel()
-	_ = conn.CloseWithError(0, "session ended")
-	for i := 1; i < len(ops); i++ {
-		<-done
-	}
-	if parent.Err() != nil {
-		return parent.Err()
-	}
-	return err
 }

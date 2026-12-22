@@ -21,7 +21,7 @@ static int64_t micros(CMTime t) { return CMTimeConvertScale(t, 1000000, kCMTimeR
 
 static void setError(char *err, NSString *message) { snprintf(err, FAErrorLen, "%s", message.UTF8String); }
 
-static SCShareableContent *shareableContent(char *err) {
+static SCShareableContent *shareableContent(int64_t limitNs, char *err) {
     __block SCShareableContent *content = nil;
     __block NSError *error = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -30,7 +30,7 @@ static SCShareableContent *shareableContent(char *err) {
       error = e;
       dispatch_semaphore_signal(done);
     }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) != 0) {
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, limitNs)) != 0) {
         setError(err, @"listing displays timed out");
         return nil;
     }
@@ -50,11 +50,14 @@ int faCheckAccess(void) {
     return 0;
 }
 
-int faDisplays(FADisplay *out, int max, char *err) {
+int faDisplays(int64_t limitNs, FADisplay *out, int max, void **contentOut, char *err) {
     @autoreleasepool {
-        SCShareableContent *content = shareableContent(err);
+        SCShareableContent *content = shareableContent(limitNs, err);
         if (!content) {
             return -1;
+        }
+        if (contentOut) {
+            *contentOut = (__bridge_retained void *)content;
         }
         CGDirectDisplayID mainID = CGMainDisplayID();
         int n = 0;
@@ -76,6 +79,8 @@ int faDisplays(FADisplay *out, int max, char *err) {
         return n;
     }
 }
+
+void faReleaseContent(void *content) { CFRelease(content); }
 
 @interface FACapture : NSObject <SCStreamOutput, SCStreamDelegate> {
   @public
@@ -143,6 +148,14 @@ int faDisplays(FADisplay *out, int max, char *err) {
     if (!pb) {
         return;
     }
+    // ScreenCaptureKit writes BT.601 YCbCr here even when asked for BT.709, and
+    // does not tag it. Describe the pixels so VideoToolbox converts them to the
+    // BT.709 matrix the stream declares. The colour space tag would hide the matrix.
+    CVBufferRemoveAttachment(pb, kCVImageBufferCGColorSpaceKey);
+    CVBufferRemoveAttachment(pb, kCVImageBufferICCProfileKey);
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVAttachmentMode_ShouldPropagate);
     CVPixelBufferRetain(pb);
     if (latest) {
         CVPixelBufferRelease(latest);
@@ -253,6 +266,8 @@ static NSString *startEncoder(FACapture *c, int32_t width, int32_t height, int32
         c->session = NULL;
         return [NSString stringWithFormat:@"no hardware HEVC encoder is available (VideoToolbox status %d)", (int)s];
     }
+    // The transfer function matches the capture colour space. With BT.709 for both,
+    // dark tones came out too light on the viewer.
     NSArray *props = @[
         @[ (__bridge NSString *)kVTCompressionPropertyKey_RealTime, @YES ],
         @[ (__bridge NSString *)kVTCompressionPropertyKey_AllowFrameReordering, @NO ],
@@ -262,7 +277,7 @@ static NSString *startEncoder(FACapture *c, int32_t width, int32_t height, int32
         @[ (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval, @(fps * 5) ],
         @[ (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, @5 ],
         @[ (__bridge NSString *)kVTCompressionPropertyKey_ColorPrimaries, (__bridge NSString *)kCVImageBufferColorPrimaries_ITU_R_709_2 ],
-        @[ (__bridge NSString *)kVTCompressionPropertyKey_TransferFunction, (__bridge NSString *)kCVImageBufferTransferFunction_ITU_R_709_2 ],
+        @[ (__bridge NSString *)kVTCompressionPropertyKey_TransferFunction, (__bridge NSString *)kCVImageBufferTransferFunction_sRGB ],
         @[ (__bridge NSString *)kVTCompressionPropertyKey_YCbCrMatrix, (__bridge NSString *)kCVImageBufferYCbCrMatrix_ITU_R_709_2 ],
     ];
     for (NSArray *kv in props) {
@@ -295,8 +310,8 @@ static NSString *startStream(FACapture *c, SCDisplay *display, int32_t width, in
     config.queueDepth = 4;
     config.showsCursor = YES;
     config.pixelFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
-    config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_709_2;
-    config.colorSpaceName = kCGColorSpaceITUR_709;
+    config.colorMatrix = kCVImageBufferYCbCrMatrix_ITU_R_601_4;  // what it produces; see the tags above
+    config.colorSpaceName = kCGColorSpaceSRGB;
     c->stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:c];
     NSError *error = nil;
     if (![c->stream addStreamOutput:c type:SCStreamOutputTypeScreen sampleHandlerQueue:c->queue error:&error]) {
@@ -324,13 +339,10 @@ static NSString *startStream(FACapture *c, SCDisplay *display, int32_t width, in
     return nil;
 }
 
-void *faStart(uintptr_t handle, uint32_t displayID, int32_t width, int32_t height, int32_t scale, int32_t fps,
+void *faStart(uintptr_t handle, void *contentRef, uint32_t displayID, int32_t width, int32_t height, int32_t scale, int32_t fps,
               int32_t bitrateMbps, char *err) {
     @autoreleasepool {
-        SCShareableContent *content = shareableContent(err);
-        if (!content) {
-            return NULL;
-        }
+        SCShareableContent *content = (__bridge SCShareableContent *)contentRef;
         SCDisplay *display = nil;
         for (SCDisplay *d in content.displays) {
             if (d.displayID == displayID) {

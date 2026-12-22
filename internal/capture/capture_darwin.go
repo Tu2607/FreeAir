@@ -8,6 +8,7 @@ package capture
 import "C"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -60,13 +61,17 @@ func checkAccess() error {
 }
 
 // Displays lists the capturable displays with the main display first.
-func Displays() ([]Display, error) {
+func Displays() ([]Display, error) { return displays(maxListWait, nil) }
+
+// displays waits at most limit for macOS. If content is not nil it receives a
+// reference to the lookup for faStart, to be freed with faReleaseContent.
+func displays(limit time.Duration, content *unsafe.Pointer) ([]Display, error) {
 	if err := checkAccess(); err != nil {
 		return nil, err
 	}
 	var out [C.FAMaxDisplays]C.FADisplay
 	var cerr [C.FAErrorLen]C.char
-	n := int(C.faDisplays(&out[0], C.FAMaxDisplays, &cerr[0]))
+	n := int(C.faDisplays(C.int64_t(limit), &out[0], C.FAMaxDisplays, content, &cerr[0]))
 	if n < 0 {
 		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
 	}
@@ -81,47 +86,43 @@ func Displays() ([]Display, error) {
 	return ds, nil
 }
 
-// Start prepares the encoder and requests capture of the selected display.
-// Next reports asynchronous startup errors. Always Close a returned capturer.
-func Start(o Options) (*Capturer, error) {
-	if err := o.validate(); err != nil {
-		return nil, err
-	}
-	ds, err := Displays()
-	if err != nil {
-		return nil, err
-	}
-	if o.Display >= len(ds) {
-		return nil, fmt.Errorf("capture: display %d not found; --list-displays shows %d display(s)", o.Display, len(ds))
-	}
-	d := ds[o.Display]
-	w, h, scale, err := outputSize(d.Width, d.Height, o.Height)
-	if err != nil {
-		return nil, err
-	}
-	n := &native{
-		refreshFn: func(p unsafe.Pointer) { C.faRefresh(p) },
-		stopFn:    func(p unsafe.Pointer) { C.faStop(p) },
-	}
-	c := newCapturer(w, h, n.refresh, nil)
-	id := register(c)
-	c.stop = func() {
-		n.stop()
-		unregister(id)
-	}
-	var scaled C.int32_t
-	if scale {
-		scaled = 1
-	}
-	var cerr [C.FAErrorLen]C.char
-	p := C.faStart(C.uintptr_t(id), C.uint32_t(d.ID), C.int32_t(w), C.int32_t(h), scaled, C.int32_t(o.FPS), C.int32_t(o.BitrateMbps), &cerr[0])
-	if p == nil {
-		unregister(id)
-		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
-	}
-	n.set(p)
-	c.watchStartup()
-	return c, nil
+// StartContext prepares the encoder and requests capture of the selected
+// display. ctx bounds this setup only, and its deadline does not reset between
+// steps. A native call that finishes after ctx has ended is cleaned up and
+// reported as the context's error. Next reports asynchronous startup errors.
+// Always Close a returned capturer.
+func StartContext(ctx context.Context, o Options) (*Capturer, error) {
+	var content unsafe.Pointer
+	defer func() {
+		if content != nil {
+			C.faReleaseContent(content)
+		}
+	}()
+	list := func(limit time.Duration) ([]Display, error) { return displays(limit, &content) }
+	return start(ctx, o, list, func(d Display, w, h int, scale bool) (*Capturer, error) {
+		n := &native{
+			refreshFn: func(p unsafe.Pointer) { C.faRefresh(p) },
+			stopFn:    func(p unsafe.Pointer) { C.faStop(p) },
+		}
+		c := newCapturer(w, h, n.refresh, nil)
+		id := register(c)
+		c.stop = func() {
+			n.stop()
+			unregister(id)
+		}
+		var scaled C.int32_t
+		if scale {
+			scaled = 1
+		}
+		var cerr [C.FAErrorLen]C.char
+		p := C.faStart(C.uintptr_t(id), content, C.uint32_t(d.ID), C.int32_t(w), C.int32_t(h), scaled, C.int32_t(o.FPS), C.int32_t(o.BitrateMbps), &cerr[0])
+		if p == nil {
+			unregister(id)
+			return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
+		}
+		n.set(p)
+		return c, nil
+	})
 }
 
 //export faGoPace

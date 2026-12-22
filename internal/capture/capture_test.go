@@ -48,15 +48,29 @@ func TestOutputSize(t *testing.T) {
 	}
 }
 
+func TestOptionsOutput(t *testing.T) {
+	ds := []Display{{Width: 2560, Height: 1440}, {ID: 7, Width: 3840, Height: 2160}}
+	if _, _, _, _, err := (Options{Display: 2}).output(ds); err == nil || !strings.Contains(err.Error(), "display 2 not found") {
+		t.Fatalf("missing display: %v", err)
+	}
+	if _, _, _, _, err := (Options{Display: 1}).output(ds); err == nil || !strings.Contains(err.Error(), "use --resolution") {
+		t.Fatalf("native 4K: %v", err)
+	}
+	d, w, h, scale, err := (Options{Display: 1, Height: 1080}).output(ds)
+	if err != nil || d.ID != 7 || w != 1920 || h != 1080 || !scale {
+		t.Fatalf("explicit downscale: display %d %dx%d scale=%v: %v", d.ID, w, h, scale, err)
+	}
+}
+
 func TestOptionsValidate(t *testing.T) {
 	valid := Options{Display: 0, Height: 0, FPS: 60, BitrateMbps: 100}
-	if err := valid.validate(); err != nil {
+	if err := valid.Validate(); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range []int{1080, 720} {
 		o := valid
 		o.Height = h
-		if err := o.validate(); err != nil {
+		if err := o.Validate(); err != nil {
 			t.Fatalf("height %d: %v", h, err)
 		}
 	}
@@ -70,8 +84,28 @@ func TestOptionsValidate(t *testing.T) {
 		{FPS: 60, BitrateMbps: 201},
 	}
 	for _, o := range bad {
-		if o.validate() == nil {
+		if o.Validate() == nil {
 			t.Fatalf("%+v accepted", o)
 		}
+	}
+}
+
+func TestDisplayIDSurvivesReordering(t *testing.T) {
+	main := Display{ID: 1, Width: 2560, Height: 1440, Main: true}
+	chosen := Display{ID: 5, Width: 1920, Height: 1080}
+	private := Display{ID: 9, Width: 1920, Height: 1080}
+	o := Options{Display: 1, DisplayID: chosen.ID}
+	for name, ds := range map[string][]Display{
+		"unchanged": {main, chosen, private},
+		"reordered": {main, private, chosen},
+		"now main":  {chosen, main},
+	} {
+		if d, _, _, _, err := o.output(ds); err != nil || d.ID != chosen.ID {
+			t.Errorf("%s: captured display %d, %v", name, d.ID, err)
+		}
+	}
+	// Index 1 exists, but it is a different screen.
+	if d, _, _, _, err := o.output([]Display{main, private}); err == nil || !strings.Contains(err.Error(), "no longer available") {
+		t.Errorf("removed: captured display %d, %v", d.ID, err)
 	}
 }

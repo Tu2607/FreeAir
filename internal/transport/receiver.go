@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"freeair/pkg/proto"
@@ -95,12 +96,15 @@ type receiveEvent struct {
 	kind   string
 	config uint32
 	frame  proto.Frame
-	err    error
+	// arrival is when the complete picture was read, before any queueing.
+	arrival time.Time
+	err     error
 }
 
 // Each reader owns at most one picture until the decoder acknowledges it.
-// Stream credit stays with that reader even if FIN has already arrived.
-func receive(parent context.Context, conn *quic.Conn, initial proto.SessionConfig, configs <-chan proto.SessionConfig, decoder Decoder, request func(proto.RequestIDR)) error {
+// Stream credit stays with that reader even if FIN has already arrived. depth
+// always holds the queued pictures plus the one inside Decode.
+func receive(parent context.Context, conn *quic.Conn, initial proto.SessionConfig, configs <-chan proto.SessionConfig, decoder Decoder, depth *atomic.Uint32, request func(proto.RequestIDR)) error {
 	if conn == nil || decoder == nil || initial.ConfigID != 1 {
 		return errors.New("invalid receiver arguments")
 	}
@@ -115,6 +119,7 @@ func receive(parent context.Context, conn *quic.Conn, initial proto.SessionConfi
 			r.stream.CancelRead(0)
 		}
 		wg.Wait()
+		depth.Store(0)
 	}()
 	wg.Add(1)
 	go func() {
@@ -220,13 +225,19 @@ func receive(parent context.Context, conn *quic.Conn, initial proto.SessionConfi
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				err := decoder.Decode(ctx, cfg, ev.frame)
+				err := decoder.Decode(ctx, cfg, ev.frame, ev.arrival)
 				select {
 				case events <- receiveEvent{kind: "decoded", reader: r, frame: proto.Frame{FrameID: ev.frame.FrameID}, err: err}:
 				case <-ctx.Done():
 				}
 			}()
 		}
+		// A finished decode and the start of the next one update depth together.
+		waiting := uint32(len(queue))
+		if decoding {
+			waiting++
+		}
+		depth.Store(waiting)
 		next := firstDeadline
 		earlier := func(d time.Time) {
 			if !d.IsZero() && (next.IsZero() || d.Before(next)) {
@@ -325,6 +336,11 @@ func receive(parent context.Context, conn *quic.Conn, initial proto.SessionConfi
 			id := r.stream.StreamID()
 			if ev.kind == "decoded" {
 				decoding = false
+				// Fatal even if the picture came from a retired stream.
+				var fatal *FatalError
+				if errors.As(ev.err, &fatal) {
+					return ev.err
+				}
 			}
 			if readers[id] != r {
 				continue
@@ -436,7 +452,7 @@ func (r *gopReader) run(events chan<- receiveEvent) {
 			emit(receiveEvent{kind: "end", err: err})
 			return
 		}
-		if !emit(receiveEvent{kind: "frame", frame: frame}) || !wait() {
+		if !emit(receiveEvent{kind: "frame", frame: frame, arrival: time.Now()}) || !wait() {
 			return
 		}
 	}
