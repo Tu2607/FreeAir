@@ -21,7 +21,7 @@ const statsInterval = time.Second
 // window and player are what a streaming session needs from clientwin.
 type window interface {
 	Run() error
-	OpenRenderer(vsync, integerScale bool) (clientwin.Renderer, error)
+	OpenRenderer(integerScale bool) (clientwin.Renderer, error)
 	Show(width, height uint32) error
 	SetTitle(title string)
 	Destroy()
@@ -78,7 +78,7 @@ func stream(ctx context.Context, cancel context.CancelCauseFunc, o options, b ba
 func play(ctx context.Context, cancel context.CancelCauseFunc, o options, b backend, w window,
 	current *atomic.Pointer[player]) error {
 	p, err := b.newPlayer(
-		func() (clientwin.Renderer, error) { return w.OpenRenderer(o.vsync, o.integerScale) },
+		func() (clientwin.Renderer, error) { return w.OpenRenderer(o.integerScale) },
 		clientwin.PlayerOptions{
 			BufferFrames: o.bufferFrames,
 			Configured:   w.Show,

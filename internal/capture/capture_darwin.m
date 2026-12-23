@@ -50,6 +50,26 @@ int faCheckAccess(void) {
     return 0;
 }
 
+// pixelSize reads a display's size in physical pixels. A running process can get
+// no mode for a display that macOS added after it started, such as the stand-in
+// when the monitor is switched away. ScreenCaptureKit still knows its size.
+static BOOL pixelSize(SCDisplay *d, int32_t *width, int32_t *height) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
+    if (mode) {
+        *width = (int32_t)CGDisplayModeGetPixelWidth(mode);
+        *height = (int32_t)CGDisplayModeGetPixelHeight(mode);
+        CGDisplayModeRelease(mode);
+        return YES;
+    }
+    if (@available(macOS 14.0, *)) {
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:d excludingWindows:@[]];
+        *width = (int32_t)lround(filter.contentRect.size.width * filter.pointPixelScale);
+        *height = (int32_t)lround(filter.contentRect.size.height * filter.pointPixelScale);
+        return *width > 0 && *height > 0;
+    }
+    return NO;
+}
+
 int faDisplays(int64_t limitNs, FADisplay *out, int max, void **contentOut, char *err) {
     @autoreleasepool {
         SCShareableContent *content = shareableContent(limitNs, err);
@@ -59,21 +79,17 @@ int faDisplays(int64_t limitNs, FADisplay *out, int max, void **contentOut, char
         if (contentOut) {
             *contentOut = (__bridge_retained void *)content;
         }
-        CGDirectDisplayID mainID = CGMainDisplayID();
         int n = 0;
         for (int pass = 0; pass < 2; pass++) {  // main display first
             for (SCDisplay *d in content.displays) {
-                BOOL isMain = d.displayID == mainID;
+                BOOL isMain = CGPointEqualToPoint(d.frame.origin, CGPointZero);  // by definition
                 if ((pass == 0) != isMain || n == max) {
                     continue;
                 }
-                CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d.displayID);
-                if (!mode) {
-                    continue;
+                int32_t width, height;
+                if (pixelSize(d, &width, &height)) {
+                    out[n++] = (FADisplay){d.displayID, width, height, isMain};
                 }
-                out[n++] = (FADisplay){d.displayID, (int32_t)CGDisplayModeGetPixelWidth(mode), (int32_t)CGDisplayModeGetPixelHeight(mode),
-                                       isMain};
-                CGDisplayModeRelease(mode);
             }
         }
         return n;

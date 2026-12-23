@@ -23,7 +23,7 @@ type rendererConfig struct {
 	height       uint32
 	codecID      uint32
 	bitDepth     uint32
-	vsync        uint32
+	vsync        uint32 // always 0; only renderer_smoke uses vsync
 	integerScale uint32
 }
 

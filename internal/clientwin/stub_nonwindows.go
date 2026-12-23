@@ -13,7 +13,7 @@ func NewWindow(WindowOptions) (*Window, error) { return nil, errUnsupported }
 
 func (*Window) Run() error { return errUnsupported }
 
-func (*Window) OpenRenderer(vsync, integerScale bool) (Renderer, error) {
+func (*Window) OpenRenderer(integerScale bool) (Renderer, error) {
 	return nil, errUnsupported
 }
 

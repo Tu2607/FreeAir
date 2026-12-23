@@ -1,6 +1,6 @@
 # LAN streaming validation
 
-Status of [spec 006](../specs/006-lan-streaming.md). Automated checks and the first hardware session ran on 2026-12-21. Pairing and wired 1440p60 streaming work between the real Mac and PC. Milestone 4 stays open for the [remaining checks](#hardware-checks). A [colour fault](#dark-tones-are-too-light) found in this session is fixed.
+Status of [spec 006](../specs/006-lan-streaming.md). Automated checks and the first hardware session ran on 2026-12-21. Pairing and wired 1440p60 streaming work between the real Mac and PC. The one-hour run on 2026-12-23 passed its functional checks. Milestone 4 was accepted that day with one [follow-up](#follow-up) on client memory. A [colour fault](#dark-tones-are-too-light) found in this session is fixed.
 
 ## Automated results
 
@@ -17,7 +17,7 @@ An independent review found no high-severity defects. Its five findings are fixe
 
 A later check found that the host looked up `--display` by index for every session, so a changed display list could have streamed another screen. With `--display 1` or higher, the host now keeps the [screen chosen at startup](../ARCHITECTURE.md#capture). The default still follows the main display. Tests use simulated display lists; it has not been tried with two real screens.
 
-Playback timing was checked with a simulated clock only. Go reads a Windows clock that can advance in steps of up to 15.6 ms, so the client asks Windows for 1 ms steps. On the test PC, `TestClockStep` measured a mean step of 0.88 ms. The simulated `--vsync=true` result is an [open question](../ARCHITECTURE.md#open).
+Playback timing was checked with a simulated clock only. Go reads a Windows clock that can advance in steps of up to 15.6 ms, so the client asks Windows for 1 ms steps. On the test PC, `TestClockStep` measured a mean step of 0.88 ms. In simulation, `--vsync=true` added delay that kept growing. The option was removed on 2026-12-22 without a test on Windows, because the default never used it.
 
 ## Hardware checks
 
@@ -25,15 +25,15 @@ Playback timing was checked with a simulated clock only. Go reads a Windows cloc
 
 | Part | Details |
 | --- | --- |
-| Mac | Mac mini with Apple M4, macOS 27, main display Dell U2717D at 2560 × 1440 |
+| Mac | Mac mini with Apple M4, macOS 27, main display Dell U2717D at 2560 × 1440, connected through an HDMI switch |
 | PC | AMD Ryzen 9 7900X, Nvidia RTX 5070 Ti with driver 621.47, Windows build 26300 |
-| PC monitor | HP OMEN 27q or 27qs (exact model unconfirmed) at 2560 × 1440, set to 120 Hz. It supports up to 240 Hz. |
+| PC monitor | HP OMEN 27qs at 2560 × 1440, set to 120 Hz. It supports up to 240 Hz. HDR is off. The colour profile changed from Gaming to Standard on 2026-12-22, before the delay measurements. |
 | Network | Wired. The Mac links at 1 Gbps and the PC at 2.5 Gbps. |
 | Renderer build | Visual Studio 2026 (MSVC 19.52), CMake 4.3.1, Windows SDK 10.0.26100 |
 
-The renderer used `ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip`, SHA-256 `9d114e028614750db9fbf0e013683f6978d421eeb7069b39c8b24671a5fcdc17`. This is the GPL kit. [Spec 004](../specs/004-windows-renderer.md) requires the LGPL one, so switch kits, rebuild and rerun the renderer self-test before closing the milestone. Do not distribute FreeAir with the GPL kit.
+The first session, on 2026-12-21, used the GPL kit `ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip`, SHA-256 `9d114e028614750db9fbf0e013683f6978d421eeb7069b39c8b24671a5fcdc17`. [Spec 004](../specs/004-windows-renderer.md) requires the LGPL one. Do not distribute FreeAir with the GPL kit.
 
-Still to record: the exact PC monitor model.
+On 2026-12-22 the renderer was rebuilt in a clean folder from commit 61215e7 with `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`, SHA-256 `25d87e1437178c1c55165a4615498e9611f90f1fc91199b64d46a1d5e450fc56`. The renderer source was unchanged from the first session. Both kits decode through the same D3D11VA path, so the earlier picture and playback checks were not repeated. The remaining checks use the LGPL build.
 
 ### Results
 
@@ -42,6 +42,7 @@ Still to record: the exact PC monitor model.
 | Mac capture tests with `FREEAIR_CAPTURE=1` | Pass. Idle refresh took 14.3–15.0 ms, average encode 13.0 ms and the IDR interval in motion was 5.004 s. |
 | Windows Release build and CTest with the changed DLL | Pass, no warnings, 2 of 2 |
 | Renderer self-test and looped playback | Pass. The loop showed 1,337 pictures at 60 fps with no drops and hardware decode. |
+| Clean rebuild, CTest and self-test with the LGPL kit | Pass, no warnings, 2 of 2. The self-test decoded 362 pictures in hardware, with the four intended skips. |
 | Windows `credstore`, `clientwin` and `client` tests | Pass |
 | Pairing with `--verbose` | Pass. The fingerprints matched on both devices. |
 | Reconnect from a restarted client without pairing | Pass. The host kept listening. |
@@ -52,13 +53,22 @@ Still to record: the exact PC monitor model.
 | Motion and final update at `--buffer-frames` 0 and 2 | Pass. See [playback settings](#playback-settings). |
 | 1:1 sharpness and chroma with the test pattern | Pass. See [sharpness](#sharpness). |
 | Tone and colour accuracy | Dark tones were too light. Pass after two fixes on the Mac side. See [dark tones](#dark-tones-are-too-light). |
-| `--forget` during streaming, refused reconnect, rejected prompt | Pending |
-| Restarted host, second Windows account, Keychain after a rebuild | Pending |
-| Compact eight-surface pool confirmed with `FA_POOL_TRACE` | Pending |
-| Glass-to-glass latency | Pending |
-| Loss recovery, settling and reconnect after timeout | Pending |
-| One-hour soak | Pending |
-| Wi-Fi (optional) | Pending |
+| `--forget` during streaming | Pass. The session ended 0.08 s after the command reported the removal. The limit is 1 s. |
+| Reconnect after `--forget` | Pass. The host rejected the PC during the TLS handshake and no picture was shown. |
+| Pairing without `--verbose` | Pass. Enter rejected on both devices and nothing was saved. `y` approved on both, and streaming then worked. |
+| Restarted host and client without pairing | Pass |
+| Keychain after a rebuild | Pass. macOS asked for access. Once allowed, the PC reconnected without pairing, so the Mac's key and fingerprint are unchanged. With access denied to another build, the host stopped before listening (OSStatus -128), and the normal host still started with its pairing intact. |
+| Stored identities | Pass. On the PC the private key is a DPAPI blob for the current user. Only that user and SYSTEM have access to the folder and its files, including the pairing file written after `--forget` and a new pairing. On the Mac the key is one login Keychain item, unchanged since it was created, and only the owner can open the folder and pairing file. |
+| Secrets in logs | Pass. None appeared in the host and client output from these checks. |
+| Second Windows account | Pass. A standard account was denied listing the folder, reading the pairing file, and creating, changing, renaming and deleting files. |
+| Client without administrator rights | Pass. Pairing, streaming and `--forget` ran at medium integrity. |
+| Compact eight-surface pool confirmed with `FA_POOL_TRACE` | Pass. The decoder array was 2560 × 1536 with 8 surfaces. |
+| Delay with the changing counter, 60 fps | Pass for the 50 ms target, measured against the Mac's own screen. At the default setting the PC was 10 ms ahead of it. The Mac display's own delay is not known. See [delay](#delay). |
+| Loss recovery in motion | Pass. Six cuts of 50 and 200 ms recovered without help, within about 115 ms of the network returning. See [loss recovery](#loss-recovery). |
+| Loss on the last update before idle | Pass. Six of six updates reached the viewer without further input or a new picture. See [one-hour soak](#one-hour-soak). A first attempt earlier that day was not valid: the 50 ms cuts ended before the update was sent, and the screen changed about once a second instead of staying still. |
+| Reconnect after a 10 s cut | Pass. The client closed with "no recent network activity". The host ended the session about 6 s into the cut and kept listening. Rerunning the client connected without pairing. See [loss recovery](#loss-recovery). |
+| One-hour soak | Functional checks pass: 63 minutes, 60 fps in motion, drops only during the deliberate 200 ms cuts, no added delay and a clean close. Accepted with a [follow-up](#follow-up): the client's memory rose by about 1.4 MiB between the first and last window. |
+| Wi-Fi (optional) | Not tested. Left for later. |
 
 ### Streaming
 
@@ -93,6 +103,74 @@ Both sessions used video, desktop work and typing on the wired network, after th
 - **The gap grew by two pictures**, which matches the two buffered frames. It also includes the 250 ms reporting interval, so it is not a latency figure.
 - **Bitrate peaked at 36 Mbps** and host encode averaged 11–13 ms.
 - Neither run had network trouble, so they do not show how much each setting helps with jitter or loss.
+
+### Delay
+
+Measured on 2026-12-22 on the wired network. A phone filmed both screens showing the counter and moving bar of the [test pattern](../../tools/test-pattern/pattern.html), mirrored at 1440p60. The Mac reaches its Dell through an HDMI switch. The PC monitor ran at 120 Hz with G-SYNC Compatible on, and FreeAir ran in fullscreen with vsync off.
+
+Positive numbers mean the PC showed the same picture before the Mac's screen, and negative numbers mean after it.
+
+| `--buffer-frames` | Samples | Median | Middle 90% | Range |
+| --- | ---: | ---: | --- | --- |
+| 0 | 45 | +19 ms | +14 to +27 ms | +13 to +29 ms |
+| 1 (default) | 50 | +10 ms | +6 to +13 ms | +5 to +14 ms |
+| 2 | 44 | -10 ms | -13 to -6 ms | -14 to -4 ms |
+
+- **This is not FreeAir's total delay.** It is the difference between the two screens. The Mac's path to the Dell, including the HDMI switch, has a delay of its own, which was not measured, so the total is higher by that amount. The 16 ms stretch goal at setting 0 cannot be judged from this.
+- **Each setting adds delay as designed.** Setting 2 is about 20 ms behind setting 1, where one frame is 16.7 ms. Setting 0 gains less than a frame over setting 1, because setting 1 schedules from the fastest recent arrival while setting 0 shows each picture as it arrives.
+- **Accuracy is about ±4 ms.** The clips are 1080p at about 150 fps, not the 240 fps selected on the phone, so the timestamp of every video frame was used. Each sample averages 12 consecutive video frames.
+- **Method.** Bar positions were measured in the video and calibrated against counters read by eye. The setting 0 clip was framed differently and used another on-screen reference. Setting 1 was measured with both references, and the medians were 9 and 10 ms.
+
+### Loss recovery
+
+On 2026-12-22 all traffic on the stream's UDP port was dropped at the Mac, three times for 50 ms and three times for 200 ms, about 4 s apart. The test pattern was moving at 1440p60 with default settings on the wired network. macOS `dnctl` and `pfctl` made the cuts and dropped 256 outgoing packets in total. A phone filmed both screens. The first 50 ms cut came before filming started, so it appears only in the logs.
+
+| Cut | Timed | Picture frozen | Back to live, from the last normal picture | Fresh IDR |
+| --- | ---: | ---: | ---: | --- |
+| 50 ms | 2 | 67–75 ms | 100–108 ms | No. QUIC resent the missing data. |
+| 200 ms | 3 | 213–225 ms | 267–288 ms | Yes, two in the same second as each cut |
+
+- **Recovery is within the 250 ms target.** The live picture was back at most about 85 ms after the network returned for the 50 ms cuts and 115 ms for the 200 ms cuts. The exact moment of return was not recorded, so these are upper limits worked out from the length of each cut and the normal playback delay.
+- **After a 200 ms cut** the PC showed two or three late pictures and then jumped to the live one.
+- **No delay was left behind.** Once recovered, the PC's lead over the Mac's screen was within about 3 ms of what it was before each cut. The host log showed the usual gap between sent and presented pictures, and the session never ended.
+- **The client reported two drops in total**, both during 200 ms cuts.
+- **Precision.** Video frames are 4 to 13 ms apart.
+- **The 10 s cut was a separate run** on 2026-12-23 with a mostly still screen. The host reported "context deadline exceeded" rather than its lost-contact message. From the code, the likely cause is that it could not open a stream for a new IDR within 450 ms, just before the 6 s idle timeout.
+
+### One-hour soak
+
+Run on 2026-12-23 at default settings on the wired network, fullscreen on the PC. The session lasted 63 minutes and sent 193,792 pictures. A page on the Mac scrolled code-like text and, in the last two minutes of each window, typed for 10 s and stayed still for 5 s, eight times. The host and client were builds of the current code with extra logging only: timestamps, every viewer report and goroutine counts.
+
+| Motion, 3 minutes each | From minute 5 | From minute 25 | From minute 55 |
+| --- | ---: | ---: | ---: |
+| Host rate, mean and lowest second | 59.94, 59 fps | 59.95, 59 fps | 59.95, 59 fps |
+| Client rate, mean and lowest second | 59.93, 57 fps | 59.94, 58 fps | 59.94, 57 fps |
+| Pictures sent but not yet shown, mean and highest | 1.00, 2 | 0.98, 2 | 0.97, 2 |
+| Client queue depth, mean and highest | 0.01, 1 | 0.01, 1 | 0.01, 1 |
+| Drops, host and client | 0, 0 | 0, 0 | 0, 0 |
+| Bitrate, mean | 6.0 Mbps | 6.0 Mbps | 5.9 Mbps |
+| Host encode | 11.4 ms | 11.4 ms | 11.5 ms |
+| CPU, host and client, % of one core | 17.0, 4.3 | 16.9, 4.3 | 16.9, 4.5 |
+| Host memory (`top`) | 41 MiB | 55–56 MiB | 55–57 MiB |
+| Client private working set | 97.8 MiB | 98.4 MiB | 99.1 MiB |
+| Client dedicated GPU memory | 154.0 MiB | 154.0 MiB | 154.0 MiB |
+| Goroutines, host and client | 23, 18–19 | 23, 18–19 | 23–24, 18–19 |
+
+While typing, the same comparison gave a client working set of 92.1, 93.0 and 93.6 MiB, no drops and 1–3% of a core on each side.
+
+- **Delay did not build up.** The viewer reported its last shown picture every 250 ms. The host compared each report with the last picture it had sent, which gives the delay from sending to showing in whole pictures. The average for every full minute of motion was between 0.89 and 1.05.
+- **This is not screen-to-screen delay.** That was measured [separately](#delay) and not filmed again here, which departs from the test guide. The figures above exclude capture, encoding and both displays.
+- **Last update before idle.** Six single changes on a still screen were each sent during a cut that ended about 0.15 s or 0.30 s after the change was due. Between 16 and 26 outgoing packets were dropped each time. All six were shown without a new picture being sent, so QUIC repaired them. Four were confirmed within 175 ms of the network returning. The other two are known only to within one report, at most 325 and 425 ms, so the 250 ms target is not confirmed for them.
+- **Cuts during motion.** Two of 50 ms and four of 200 ms. The 50 ms cuts left no trace in the viewer's reports. During the 200 ms cuts the viewer fell 13–15 pictures behind, and it was back to one behind in the next report, at most 230 ms after the network returned. The four long cuts used fresh IDRs. The host discarded five encoded pictures in total during them, and the client skipped one. There were no other drops in the run. The delay 30 s after each cut matched the 30 s before it.
+- **Close.** The client exited with code 0. The host went back to listening, its goroutines returned to 8, as before the session, and its memory fell from 55 to 23 MiB. It had used 7 MiB before the first session.
+- **Host memory is steady.** It rose from 42 to 55 MiB at the first 200 ms cut and stayed at 54–57 MiB for the remaining 45 minutes.
+- **Client memory is unexplained.** The working set rose by about 0.7 MiB between each pair of windows, in motion and while typing. GPU memory, goroutines and, after minute 27, handles and threads did not grow. The client's own playback queues are bounded in the code. The native renderer, driver and Go heap are not ruled out. Private bytes, which do not depend on what Windows keeps in RAM, rose by the same amount. Memory briefly jumped by about 5 MiB after the longer cuts and when motion restarted, and some may have been kept, but there was no clear step after each jump. One hour is too short to tell a slow leak from settling.
+- **Memory budget.** Client private and dedicated GPU memory together averaged 252–253 MiB in motion, just inside the advisory 256 MiB. Brief samples after cuts and when motion restarted reached 258 MiB.
+- **The last 9 seconds of typing were disturbed**, most likely by the user returning to the Mac. They are left out of the client's typing figures.
+
+#### Follow-up
+
+The [test guide](../TESTING.md#latency-and-soak-test) keeps acceptance pending while a trend is unexplained. On 2026-12-23 the user accepted Milestone 4 as a deliberate exception, because every functional check passed and the rise is about 1.5 MiB per hour. The question stays open. It moves to the final test of Milestone 5, a run of several hours at 1440p with the monitor switched to another device. If memory keeps rising instead of levelling off, find the cause.
 
 ### Sharpness
 
@@ -182,6 +260,16 @@ The Mac's own sRGB recording shows the same error, and the PC screenshot taken w
 RMS error over the flat icon areas fell from 10.5 to 2.3 steps. Across the whole screen, average tones at every brightness were within 3 steps of the Mac, always on the dark side. The cause of that small offset is not known. Coloured edges are softer than on the Mac, as expected with 4:2:0 chroma.
 
 The PC used custom Nvidia desktop colours in every colour test. These normally apply after a screenshot is taken, so they should not affect the values here.
+
+### Switching the monitor to another device
+
+The Mac shares its Dell with a games console through an HDMI switch. On 2026-12-23 the switch was set to the console while the Mac streamed at 60 fps.
+
+- **The switch disconnects the Mac's display.** The macOS log shows the 2560 × 1440 Dell removed and a new display added at the same moment. In an earlier attempt that replacement was listed at 1920 × 1080. Switching back restored the Dell.
+- **The session ended as designed.** The host sent 59–60 fps until the switch, reported "Failed to find any displays or windows to capture" and kept listening. The client has to be started again.
+- **Reconnecting on the stand-in display failed.** Two client starts ended with "no displays found", although the macOS log shows ScreenCaptureKit offering a 1920 × 1080 display both times. The running host got no display mode for it from CoreGraphics and skipped it, most likely because its view of the displays dated from before the switch. The host now falls back to the size that ScreenCaptureKit reports. The fallback gave the right size when forced on the Dell. In a retest with the switch, the client reconnected on the PS5 input and the Mac was usable through the stream. The picture was blurry, as expected from 1080p scaled to 1440p with `--integer-scale=false`. Moving the mouse also left a ghosting trail on some moving parts. Without that option, at 1080p pixel for pixel, the picture was sharper and the ghosting seemed to subside. This points to the scaling on the PC, but the exact cause is not confirmed.
+- **An earlier attempt is not valid.** The picture froze about 5 s before the switch, while `freeair-host --list-displays` was being run every 1.6 s for monitoring. Each run interrupted the streaming host's connection to macOS screen capture.
+- **Open problem.** In that attempt capture stopped without an error, so the host stayed connected at 0 fps and the viewer kept a frozen picture. Do not list displays while streaming until this is fixed.
 
 ### Setup problems
 

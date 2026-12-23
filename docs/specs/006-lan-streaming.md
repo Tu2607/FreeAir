@@ -20,7 +20,7 @@ Out of scope: 4K output, audio streaming, input forwarding, NAT traversal, disco
 2. **Cross-process revocation (`internal/transport`):** start 250 ms pin checks immediately after admission on both endpoints and test revocation during negotiation and streaming under `-race`. Add the startup deadlines, picture arrival times, queue-depth snapshot, session cleanup hook and fatal-error path described below.
 3. **Host streaming adapter and CLI (`cmd/host`):** `transport.Source` adapter over `internal/capture`, context-bounded capture startup, TOFU terminal prompt, `--listen`, `--pair`, `--verbose`, `--forget` and live 1-second stats including viewer `STATUS`.
 4. **Portable client playback scheduler (`internal/clientwin/playback.go`):** arrival-offset timeline, `--buffer-frames` (0, 1, 2), catch-up/drop policy, periodic-IDR preservation vs. recovery flush, `SESSION_CONFIG` reconfiguration and `transport.Decoder` / `STATUS` integration — thoroughly race-tested on macOS.
-5. **Windows native bindings and CLI (`internal/clientwin/*_windows.go`, `cmd/client`):** DPI-aware Win32 window (`F11`/`Alt+Enter`, `Esc`, `WM_SIZE`, `WM_PAINT`, `--title-stats`), exe-directory `win_renderer.dll` loader, distinct native result codes for recoverable and fatal errors, single locked render thread and `cmd/client` flags (`--host`, `--pair`, `--verbose`, `--forget`, `--buffer-frames`, `--fullscreen`, `--vsync`, `--integer-scale`, `--title-stats`, `--fps`, `--bitrate`).
+5. **Windows native bindings and CLI (`internal/clientwin/*_windows.go`, `cmd/client`):** DPI-aware Win32 window (`F11`/`Alt+Enter`, `Esc`, `WM_SIZE`, `WM_PAINT`, `--title-stats`), exe-directory `win_renderer.dll` loader, distinct native result codes for recoverable and fatal errors, single locked render thread and `cmd/client` flags (`--host`, `--pair`, `--verbose`, `--forget`, `--buffer-frames`, `--fullscreen`, `--integer-scale`, `--title-stats`, `--fps`, `--bitrate`).
 6. **Test pattern (`tools/test-pattern/pattern.html`):** local zero-network HTML page providing a high-contrast millisecond clock, frame counter, 60 fps motion bar, toggleable 1-pixel checkerboard + monochrome monospace text (spatial 1:1 check) and colored text swatches (4:2:0 chroma check).
 7. **Hardware LAN and Wi-Fi validation + documentation:** execute the wired Milestone 4 checklist on real Mac + Windows hardware and optionally profile Wi-Fi, record results in `docs/research/lan-streaming.md`, and update `ARCHITECTURE.md`, `DEVELOPMENT.md`, `TESTING.md`, `ROADMAP.md`, `README.md`, `decisions/README.md` and `specs/README.md`.
 
@@ -125,13 +125,13 @@ freeair-host --list-displays
 
 ```text
 freeair-client --host <private-ip:port> [--buffer-frames 1] [--fullscreen=false]
-               [--vsync=false] [--integer-scale=true] [--title-stats=true]
+               [--integer-scale=true] [--title-stats=true]
                [--fps 60] [--bitrate 100] [--verbose]
 freeair-client --host <private-ip:port> --pair [--verbose]
 freeair-client --forget
 ```
 
-- **Flag bounds:** `--buffer-frames` accepts only `0`, `1` (default) or `2`; `--fps` `1..60`; `--bitrate` `1..200`. Reject invalid values and conflicting mode flags.
+- **Flag bounds:** `--buffer-frames` accepts only `0`, `1` (default) or `2`; `--fps` `1..60`; `--bitrate` `1..200`. Reject invalid values and conflicting mode flags. A planned `--vsync` flag was [removed during validation](../research/lan-streaming.md#automated-results).
 - **Streaming startup.** Before calling `Device.View`, create a hidden DPI-aware window with a nonzero client area and start pumping messages. On the render thread, call `RendererCreate` with HEVC Main10 and unknown video dimensions (`0 × 0`). Attach the renderer before dialing. If setup fails, release acquired resources and exit without connecting. Skip window, DLL and renderer initialization entirely for `--pair` and `--forget`.
 - When the first validated configuration reaches `Decoder.Decode`, call `RendererConfigureStream` once with the negotiated dimensions before decoding the initial IDR. Size and show the window on the UI thread. On cancellation or connection failure, detach callbacks, destroy the renderer and then close the window.
 - **Connection policy.** Call `Device.View` once per streaming invocation. Leave packet retransmission to QUIC. On connection or negotiation failure, release resources, report the error and exit non-zero. Never fall back to enrollment. Rerunning the client starts a fresh mTLS handshake with current pin checks. If the host closes with code 1 (`busy`), explain that it may still be ending the previous session and suggest trying again in a few seconds. A lost close can hold the old session for up to about 8 s, because the last keepalive restarts the 6 s idle timeout.

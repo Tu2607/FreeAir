@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"io"
 	"slices"
 	"strings"
@@ -40,7 +38,7 @@ func TestFlagValidation(t *testing.T) {
 		{"--host=[fd00::1]:9000"},
 		{hostFlag, "--buffer-frames=0", "--fps=1", "--bitrate=1"},
 		{hostFlag, "--buffer-frames=2", "--fps=60", "--bitrate=200"},
-		{hostFlag, "--fullscreen", "--vsync", "--integer-scale=false", "--title-stats=false"},
+		{hostFlag, "--fullscreen", "--integer-scale=false", "--title-stats=false"},
 	}
 	for _, args := range valid {
 		if _, err := parseOptions(args, io.Discard); err != nil {
@@ -69,7 +67,7 @@ func TestFlagValidation(t *testing.T) {
 		{hostFlag, "--unknown"},
 	}
 	// Streaming flags are rejected in other modes even at their defaults.
-	for _, f := range []string{"--buffer-frames=1", "--fullscreen=false", "--vsync=false",
+	for _, f := range []string{"--buffer-frames=1", "--fullscreen=false",
 		"--integer-scale=true", "--title-stats=true", "--fps=60", "--bitrate=100"} {
 		invalid = append(invalid, []string{hostFlag, "--pair", f}, []string{"--forget", f})
 	}
@@ -77,16 +75,6 @@ func TestFlagValidation(t *testing.T) {
 		if _, err := parseOptions(args, io.Discard); err == nil {
 			t.Errorf("%v: accepted", args)
 		}
-	}
-}
-
-func TestHelpWarnsAboutVSync(t *testing.T) {
-	var usage bytes.Buffer
-	if _, err := parseOptions([]string{"--help"}, &usage); !errors.Is(err, flag.ErrHelp) {
-		t.Fatal(err)
-	}
-	if !strings.Contains(usage.String(), "at or below 60 Hz this can add steadily growing delay") {
-		t.Fatal(usage.String())
 	}
 }
 
@@ -121,7 +109,7 @@ func (w *fakeWindow) Run() error {
 	}
 }
 
-func (w *fakeWindow) OpenRenderer(bool, bool) (clientwin.Renderer, error) { return nil, nil }
+func (w *fakeWindow) OpenRenderer(bool) (clientwin.Renderer, error) { return nil, nil }
 func (w *fakeWindow) Show(width, height uint32) error {
 	w.shown = [2]uint32{width, height}
 	return nil

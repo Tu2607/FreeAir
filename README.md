@@ -2,7 +2,7 @@
 
 FreeAir is a screen mirroring tool for coding and desktop work. A Mac host sends one display to a Windows x64 client over the local network. The first target is 1440p at 60 fps.
 
-**Status** — Milestone 1 passed [protocol and QUIC loopback verification](docs/research/quic-transport-results.md). Milestone 2 is complete: the Mac host captures a display with hardware HEVC encoding and records it to a local file ([results](docs/research/macos-capture-encode.md#host-verification)). Milestone 3 is complete. The [Windows renderer smoke player](docs/research/windows-renderer.md) played all three Mac recordings at approximately 60 fps on Windows. Milestone 4, LAN streaming with the Go client, streams between a real Mac and PC. [Validation is in progress](docs/research/lan-streaming.md).
+**Status** — Milestone 1 passed [protocol and QUIC loopback verification](docs/research/quic-transport-results.md). Milestone 2 is complete: the Mac host captures a display with hardware HEVC encoding and records it to a local file ([results](docs/research/macos-capture-encode.md#host-verification)). Milestone 3 is complete. The [Windows renderer smoke player](docs/research/windows-renderer.md) played all three Mac recordings at approximately 60 fps on Windows. Milestone 4 is complete: the Go client streams the Mac to a real PC over the wired network, with [one follow-up on client memory](docs/research/lan-streaming.md#follow-up).
 
 ## Start here
 

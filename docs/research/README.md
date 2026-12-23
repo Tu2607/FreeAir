@@ -22,4 +22,4 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 ## LAN streaming
 
-[LAN streaming validation](lan-streaming.md) tracks the Milestone 4 automated results and the hardware checks still to run.
+[LAN streaming validation](lan-streaming.md) records the Milestone 4 automated and hardware results and one open follow-up.

@@ -61,15 +61,12 @@ type nativeRenderer struct {
 
 // OpenRenderer loads the native renderer and attaches it to the window. Call it
 // on the locked render thread while Run is pumping messages on the UI thread.
-func (w *Window) OpenRenderer(vsync, integerScale bool) (Renderer, error) {
+func (w *Window) OpenRenderer(integerScale bool) (Renderer, error) {
 	api, err := loadRenderer()
 	if err != nil {
 		return nil, err
 	}
 	cfg := rendererConfig{codecID: codecHEVC, bitDepth: 10}
-	if vsync {
-		cfg.vsync = 1
-	}
 	if integerScale {
 		cfg.integerScale = 1
 	}

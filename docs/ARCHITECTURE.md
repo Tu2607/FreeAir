@@ -39,7 +39,7 @@ Require a full mutual TLS handshake on every new QUIC connection. Both ends vali
 
 ## Command-line interface
 
-The commands are implemented. Validation between real devices is [in progress](research/lan-streaming.md). The example uses a private Mac address on the selected LAN. The host must supply an assigned private address and port.
+The commands are implemented. They are [validated between a real Mac and PC](research/lan-streaming.md). The example uses a private Mac address on the selected LAN. The host must supply an assigned private address and port.
 
 | Action | Mac | Windows |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ While streaming, the viewer chooses the frame rate unless `--fps` is given, in w
 
 ### Client (`freeair-client`)
 ```text
-freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --vsync=false --integer-scale=true --title-stats=true \
+freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --integer-scale=true --title-stats=true \
                --fps 60 --bitrate 100
 ```
 
@@ -280,7 +280,7 @@ The presenter and FFmpeg D3D11VA share one multithread-protected D3D11 hardware 
 
 Before submitting a picture, the renderer checks the HEVC sequence parameter sets for the [measured reference limits](research/windows-renderer.md#005-windows-pre-promotion-results). For supported Main10 headers with a two-picture decoded picture buffer and no reordering, allocate eight D3D11VA surfaces in total, including space for the three candidates and idle redraw. Other or unknown requirements use FFmpeg’s standard hardware allocation with four extra surfaces. An incompatible parameter set on an eight-surface stream fails before submission. Reconfigure the stream to renegotiate the pool. A GOP flush alone keeps the existing pool. FFmpeg still validates the full bitstream.
 
-The video processor reads the decoded texture array slice, crops alignment padding and converts studio-range BT.709 to full-range RGB on the GPU. Prefer RGB10 output when supported, otherwise BGRA8. Center at 1:1 when the picture fits. Smaller windows and explicit fit mode preserve aspect ratio with black borders. Present through a two-buffer flip-discard swap chain, allowing tearing only when supported and vsync is off.
+The video processor reads the decoded texture array slice, crops alignment padding and converts studio-range BT.709 to full-range RGB on the GPU. Prefer RGB10 output when supported, otherwise BGRA8. Center at 1:1 when the picture fits. Smaller windows and explicit fit mode preserve aspect ratio with black borders. Present through a two-buffer flip-discard swap chain, allowing tearing when supported. The client always presents without vsync, because in simulation a blocking present at 59.94 or 60 Hz delayed the next network read and the delay accumulated. Only the native test player uses vsync.
 
 ## Repository structure
 
@@ -349,7 +349,3 @@ freeair/
 ### Before Milestone 4
 
 [Spec 006](specs/006-lan-streaming.md#end-to-end-hardware-validation-mac--windows) settles the measurement method: display and camera rates, sample count, median and p95 latency, separate spatial and chroma checks, and recovery timed from restored connectivity. Numerical targets are recorded as a baseline and do not gate the milestone. A picture larger than the window is scaled to fit with its aspect ratio kept.
-
-### Open
-
-**Vertical sync.** In simulation, a blocking `--vsync=true` presentation at 59.94 or 60 Hz delays the next read, so the added wait looks like network delay and accumulates. The default `--vsync=false` should avoid this. Confirm on Windows, then fix or remove the option.

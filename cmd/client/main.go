@@ -40,7 +40,6 @@ type options struct {
 	verbose      bool
 	bufferFrames int
 	fullscreen   bool
-	vsync        bool
 	integerScale bool
 	titleStats   bool
 	fps          int
@@ -58,8 +57,6 @@ func parseOptions(args []string, usage io.Writer) (options, error) {
 	fs.BoolVar(&o.verbose, "verbose", false, "show full key fingerprints while pairing")
 	fs.IntVar(&o.bufferFrames, "buffer-frames", 1, "playback delay in frames, 0-2")
 	fs.BoolVar(&o.fullscreen, "fullscreen", false, "start in borderless fullscreen")
-	fs.BoolVar(&o.vsync, "vsync", false,
-		"wait for vertical sync; on displays at or below 60 Hz this can add steadily growing delay")
 	fs.BoolVar(&o.integerScale, "integer-scale", true, "show the picture pixel for pixel when it fits")
 	fs.BoolVar(&o.titleStats, "title-stats", true, "show statistics in the window title")
 	fs.IntVar(&o.fps, "fps", 60, "requested frame rate, 1-60")
