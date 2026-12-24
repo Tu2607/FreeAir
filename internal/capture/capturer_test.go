@@ -362,6 +362,7 @@ type startup struct {
 	list, open time.Duration
 	listErr    error
 	openErr    error
+	none       bool          // no display is the main one
 	limit      time.Duration // the wait that list was allowed
 	opened     int
 	h          *harness
@@ -373,7 +374,7 @@ func (s *startup) start(ctx context.Context) (*Capturer, error) {
 		func(limit time.Duration) ([]Display, error) {
 			s.limit = limit
 			time.Sleep(s.list)
-			return []Display{{Width: 2560, Height: 1440, Main: true}}, s.listErr
+			return []Display{{Width: 2560, Height: 1440, Main: !s.none}}, s.listErr
 		},
 		func(_ Display, w, h int, scale bool) (*Capturer, error) {
 			s.opened++
@@ -416,6 +417,7 @@ func TestStartContextEnds(t *testing.T) {
 		"late list":            {startup{list: 11 * time.Second}, 0, context.DeadlineExceeded, 0, 0},
 		"native list timeout":  {startup{list: 10 * time.Second, listErr: failed}, 0, context.DeadlineExceeded, 0, 0},
 		"list failure":         {startup{listErr: failed}, 0, failed, 0, 0},
+		"no main display":      {startup{none: true}, 0, ErrNoMainDisplay, 0, 0},
 		"late success":         {startup{list: 5 * time.Second, open: 6 * time.Second}, 0, context.DeadlineExceeded, 1, 1},
 		"success after cancel": {startup{open: 3 * time.Second}, time.Second, context.Canceled, 1, 1},
 		"late failure":         {startup{open: 11 * time.Second, openErr: failed}, 0, context.DeadlineExceeded, 1, 0},

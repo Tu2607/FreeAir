@@ -345,6 +345,39 @@ sudo defaults delete /Library/Preferences/com.apple.windowserver.displays Defaul
 sudo defaults delete /Library/Preferences/com.apple.windowserver.displays DefaultVFBHigh
 ```
 
+#### Stop code and lock detection
+
+On 2026-12-23 the [display-switch probe](../../tools/capture-probe/display-switch.m) captured the main display with the host's settings through four switches. This was work step 1 of [spec 007](../specs/007-display-switch.md). Times start at the stop callback and leave out the HDMI switch itself, the network and the client.
+
+| Switch | Screen | Stop code | New main display listed | First picture |
+| --- | --- | ---: | ---: | ---: |
+| Mac to PS5 | Unlocked | -3815 | 44 ms | 85 ms |
+| PS5 to Mac | Unlocked | -3815 | 105 ms | 155 ms |
+| Mac to PS5 | Locked | -3815 | 36 ms | 77 ms |
+| PS5 to Mac | Locked | -3815 | 97 ms | 146 ms |
+
+- **One code for every switch.** It is `SCStreamErrorNoCaptureSource` in `SCStreamErrorDomain`. The first ScreenCaptureKit lookup after each stop no longer listed the lost display.
+- **CoreGraphics cannot confirm the loss.** In the same process, `CGDisplayIsOnline` still reported the lost display as online every time.
+- **A locked screen can be detected.** `CGSSessionScreenIsLocked` was absent while unlocked and 1 while locked. `IOConsoleLocked` was 0 and 1. Both changed within the same 100 ms sample and were right at every stop. Neither key is documented.
+- **Display sleep did not disturb either check.** The Mac's display turned off for 19 seconds while it was locked on the PS5 input. Capture did not stop and both keys still reported the lock. The power log shows no system sleep.
+
+#### Display-switch recovery
+
+First run of [spec 007](../specs/007-display-switch.md) on the real HDMI switch, on 2026-12-23, with the Mac streaming to the PC at 1440p60 and the 1440p stand-in enabled. The client was the unchanged Milestone 4 build. Times run from the loss until the replacement IDR was ready on the Mac.
+
+| Switch | Screen | Result |
+| --- | --- | --- |
+| Mac to PS5 | Unlocked | Resumed after 164 ms |
+| PS5 to Mac | Unlocked | Resumed after 258 ms |
+| Mac to PS5 | Unlocked | Resumed after 165 ms |
+| PS5 to Mac, about 6 s later | Unlocked | Resumed after 254 ms |
+| Mac to PS5 | Locked | Session ended, and the host kept listening |
+
+- **One session covered all four recoveries.** The client presented pictures after each one and stayed near 60 fps in motion. Neither side dropped a picture in 3,691 sent.
+- **On the PC** the user saw a brief hitch of about a second or less at each recovery, with no black flash, wrong colours or change in the window's size or position. This was judged by eye. The target is 2 seconds.
+- **The [end-to-end test](../TESTING.md#milestone-5-display-switching-cmdhost--internalcapture) passed** the same evening, including a simulated change to 1080p and back.
+- **Still open:** client memory, the long session, two switches in immediate succession, starting on the other input, the 1080p stand-in and window positions.
+
 ### Setup problems
 
 - **Leftover AirPlay folder.** The old receiver also used `%AppData%\FreeAir`, with ordinary inherited permissions. The new client refuses such a folder and never repairs it, so pairing stopped with "unsafe storage directory". Deleting the old folder fixed it. No administrator access is needed. The message should say what to do.

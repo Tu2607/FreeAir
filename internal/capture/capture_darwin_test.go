@@ -212,6 +212,11 @@ func TestCloseImmediatelyAfterStart(t *testing.T) {
 	}
 }
 
+// TestScreenLocked needs no permission. The result depends on the login session.
+func TestScreenLocked(t *testing.T) {
+	t.Logf("screen locked: %v", ScreenLocked())
+}
+
 func TestPreflight(t *testing.T) {
 	requireCapture(t)
 	_, w, h, err := Preflight(Options{Height: 720, FPS: 60, BitrateMbps: 100})

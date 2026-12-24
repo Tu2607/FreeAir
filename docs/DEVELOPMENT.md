@@ -12,7 +12,7 @@ Use the [repository layout](ARCHITECTURE.md#repository-structure). Keep changes 
 
 | Component | Platform | Language / Frameworks | Build Toolchain |
 | :--- | :--- | :--- | :--- |
-| Host binary (`freeair-host`) | macOS 27 on Apple M4, the only tested configuration | Go, `cgo` + Objective-C (ARC), `ScreenCaptureKit`, `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreGraphics`, `Security` (Keychain) | Go 1.26.6, Xcode Command Line Tools (`clang`) |
+| Host binary (`freeair-host`) | macOS 27 on Apple M4, the only tested configuration | Go, `cgo` + Objective-C (ARC), `ScreenCaptureKit`, `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreGraphics`, `IOKit` (lock state), `Security` (Keychain) | Go 1.26.6, Xcode Command Line Tools (`clang`) |
 | Client binary (`freeair-client`) | Windows 10/11 x64 (Nvidia GPU / D3D11) | Go (`golang.org/x/sys/windows`, Win32, DPAPI and DLL calls) | Go 1.26.6 (no MinGW/cgo needed) |
 | Native renderer (`win_renderer.dll`) | Windows 10/11 x64 | C++17, Direct3D 11 (`d3d11`, `dxgi`), FFmpeg shared libs (`avcodec`, `avutil`) | CMake 3.24+, MSVC 2022 (or clang-cl), FFmpeg dev headers/libs (`vcpkg` or prebuilt shared kit) |
 | Shared protocol & transport | Cross-platform | Pure Go (`github.com/quic-go/quic-go`, `crypto/tls`, `crypto/x509`, `crypto/ed25519`, `encoding/binary`, `encoding/json`) | Go 1.26.6 |
@@ -27,7 +27,7 @@ go build -o freeair-host ./cmd/host
 
 The host needs cgo and the Xcode Command Line Tools. `capture_darwin.m` compiles with ARC through the cgo flags in `capture_darwin.go`. Other platforms build `capture_stub.go`, so `go vet ./...` and `go test ./...` still run there and `cmd/host` cross-compiles without cgo. To check the bridge with extra warnings, run `CGO_CFLAGS='-Wall -Wextra' go build -a ./internal/capture`.
 
-FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md).
+FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md). The [display-switch probe](../tools/capture-probe/display-switch.m) builds the same way and logs [stop codes and lock state](research/lan-streaming.md#stop-code-and-lock-detection).
 
 ## Building the client
 

@@ -57,7 +57,8 @@ func stream(o options) error {
 
 	ctx, stop := interruptible()
 	defer stop()
-	src := &source{options: keepDisplay(o.capture, display), fpsSet: o.fpsSet, start: startCapture, log: os.Stderr}
+	src := &source{options: keepDisplay(o.capture, display), fpsSet: o.fpsSet, start: startCapture,
+		displays: capture.Displays, locked: capture.ScreenLocked, log: os.Stderr}
 	err = device.Serve(ctx, o.listen, src, reporter(os.Stderr, o.listen.String()))
 	if ctx.Err() != nil {
 		return nil

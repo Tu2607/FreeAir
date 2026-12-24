@@ -30,8 +30,13 @@ typedef struct {
 // macOS to show the permission prompt and returns 0.
 int faCheckAccess(void);
 
+// faScreenLocked returns 0 only if this login session is certainly on the screen
+// and unlocked.
+int faScreenLocked(void);
+
 // faDisplays fills out with the main display first and returns the count,
-// or -1 with err set. It waits at most limitNs for macOS. If content is not
+// or -1 with err set. The count is 0 if macOS has no display to list. err must
+// start empty. The lookup waits at most limitNs for macOS. If content is not
 // NULL it receives the lookup for faStart; free it with faReleaseContent.
 int faDisplays(int64_t limitNs, FADisplay *out, int max, void **content, char *err);
 void faReleaseContent(void *content);

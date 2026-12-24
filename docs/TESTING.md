@@ -98,6 +98,12 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
   - Verify all three playback settings, including a single typed character followed by inactivity. Check that the final update appears on schedule without requiring another frame.
   - Complete the [latency and soak test](#latency-and-soak-test).
 
+### Milestone 5: Display Switching (`cmd/host` + `internal/capture`)
+- Implement [spec 007](specs/007-display-switch.md). Its automated tests run with `go test -race ./...`.
+- The [end-to-end test](#milestone-4-end-to-end-go-client--lan-streaming-cmdclient--internalclientwin) also switches to a 1080p screen in the middle of a session.
+- The default tests do not cover the macOS error codes and lock keys in `capture_darwin.m`. After each macOS update, switch the display once while the Mac is unlocked and once while it is locked. The stream must continue the first time and end the second time.
+- **Verification (Mac → Windows over LAN):** run the [hardware checks](specs/007-display-switch.md#hardware-checks) together with those of [spec 008](specs/008-stand-in-resolution.md).
+
 ## Latency and soak test
 
 1. On wired gigabit LAN, film the Mac and PC together showing the same changing counter. Record display refresh rates, camera frame rate, resolution, workload and sample count. Report median and p95 glass-to-glass delay. Target under 50 ms at 60 fps with the default one-frame delay. Test under 16 ms as a stretch goal only at `--buffer-frames 0`.

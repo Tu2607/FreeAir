@@ -6,6 +6,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <IOKit/IOKitLib.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <stdatomic.h>
@@ -21,6 +22,14 @@ static int64_t micros(CMTime t) { return CMTimeConvertScale(t, 1000000, kCMTimeR
 
 static void setError(char *err, NSString *message) { snprintf(err, FAErrorLen, "%s", message.UTF8String); }
 
+static BOOL hasCode(NSError *e, SCStreamErrorCode code) { return e.code == code && [e.domain isEqualToString:SCStreamErrorDomain]; }
+
+// displayLost recognizes the code that macOS reports when the captured display
+// has been disconnected.
+static BOOL displayLost(NSError *e) { return hasCode(e, SCStreamErrorNoCaptureSource); }
+
+// shareableContent returns nil on failure, with err set unless macOS only has no
+// display to list.
 static SCShareableContent *shareableContent(int64_t limitNs, char *err) {
     __block SCShareableContent *content = nil;
     __block NSError *error = nil;
@@ -32,6 +41,9 @@ static SCShareableContent *shareableContent(int64_t limitNs, char *err) {
     }];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, limitNs)) != 0) {
         setError(err, @"listing displays timed out");
+        return nil;
+    }
+    if (displayLost(error) || hasCode(error, SCStreamErrorNoDisplayList)) {
         return nil;
     }
     if (error || !content) {
@@ -48,6 +60,27 @@ int faCheckAccess(void) {
     }
     CGRequestScreenCaptureAccess();
     return 0;
+}
+
+// faScreenLocked reads two undocumented keys. The session key is absent while the
+// screen is unlocked, so its absence proves nothing. The registry key must say
+// unlocked explicitly. A missing session or an unexpected value counts as locked.
+// macOS may derive the second key from the first, so check both after an update.
+int faScreenLocked(void) {
+    @autoreleasepool {
+        NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+        if (![session[(__bridge NSString *)kCGSessionOnConsoleKey] isEqual:@YES]) {
+            return 1;
+        }
+        id locked = session[@"CGSSessionScreenIsLocked"];
+        if (locked && ![locked isEqual:@NO]) {
+            return 1;
+        }
+        io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
+        id console = CFBridgingRelease(IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleLocked"), NULL, 0));
+        IOObjectRelease(root);
+        return ![console isEqual:@NO];
+    }
 }
 
 // pixelSize reads a display's size in physical pixels. A running process can get
@@ -74,7 +107,7 @@ int faDisplays(int64_t limitNs, FADisplay *out, int max, void **contentOut, char
     @autoreleasepool {
         SCShareableContent *content = shareableContent(limitNs, err);
         if (!content) {
-            return -1;
+            return err[0] ? -1 : 0;
         }
         if (contentOut) {
             *contentOut = (__bridge_retained void *)content;
@@ -143,7 +176,7 @@ void faReleaseContent(void *content) { CFRelease(content); }
     if (s != noErr) {
         stopped = YES;
         NSString *message = [NSString stringWithFormat:@"the encoder rejected a frame (VideoToolbox status %d)", (int)s];
-        faGoStopped(handle, (char *)message.UTF8String);
+        faGoStopped(handle, (char *)message.UTF8String, 0);
     }
 }
 
@@ -186,8 +219,12 @@ void faReleaseContent(void *content) { CFRelease(content); }
     if (atomic_load(&stopping)) {
         return;
     }
-    NSString *message = [NSString stringWithFormat:@"capture stopped: %@", error.localizedDescription];
-    faGoStopped(handle, (char *)message.UTF8String);
+    // Stopping it again would only fail and could delay faStop.
+    dispatch_async(queue, ^{
+      self->started = NO;
+    });
+    NSString *message = [NSString stringWithFormat:@"capture stopped: %@ (code %ld)", error.localizedDescription, (long)error.code];
+    faGoStopped(handle, (char *)message.UTF8String, displayLost(error));
 }
 @end
 
@@ -345,8 +382,8 @@ static NSString *startStream(FACapture *c, SCDisplay *display, int32_t width, in
             }
         } else if (error) {
             c->stopped = YES;
-            NSString *message = [NSString stringWithFormat:@"start capture: %@", error.localizedDescription];
-            faGoStopped(c->handle, (char *)message.UTF8String);
+            NSString *message = [NSString stringWithFormat:@"start capture: %@ (code %ld)", error.localizedDescription, (long)error.code];
+            faGoStopped(c->handle, (char *)message.UTF8String, displayLost(error));
         } else {
             c->started = YES;
         }

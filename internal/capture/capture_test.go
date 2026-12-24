@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -53,12 +54,42 @@ func TestOptionsOutput(t *testing.T) {
 	if _, _, _, _, err := (Options{Display: 2}).output(ds); err == nil || !strings.Contains(err.Error(), "display 2 not found") {
 		t.Fatalf("missing display: %v", err)
 	}
-	if _, _, _, _, err := (Options{Display: 1}).output(ds); err == nil || !strings.Contains(err.Error(), "use --resolution") {
+	if _, _, _, _, err := (Options{Display: 1}).output(ds); errors.Is(err, ErrNoMainDisplay) || err == nil || !strings.Contains(err.Error(), "use --resolution") {
 		t.Fatalf("native 4K: %v", err)
 	}
 	d, w, h, scale, err := (Options{Display: 1, Height: 1080}).output(ds)
 	if err != nil || d.ID != 7 || w != 1920 || h != 1080 || !scale {
 		t.Fatalf("explicit downscale: display %d %dx%d scale=%v: %v", d.ID, w, h, scale, err)
+	}
+}
+
+func TestDisplayZeroIsOnlyTheMainDisplay(t *testing.T) {
+	other := Display{ID: 5, Width: 1920, Height: 1080}
+	main := Display{ID: 7, Width: 2560, Height: 1440, Main: true}
+	for name, ds := range map[string][]Display{"no displays": nil, "none is main": {other}} {
+		if d, _, _, _, err := (Options{}).output(ds); !errors.Is(err, ErrNoMainDisplay) {
+			t.Errorf("%s: captured display %d, %v", name, d.ID, err)
+		}
+	}
+	if d, _, _, _, err := (Options{}).output([]Display{main, other}); err != nil || d.ID != main.ID {
+		t.Errorf("captured display %d, %v", d.ID, err)
+	}
+	// The rule does not affect a display chosen by ID.
+	if d, _, _, _, err := (Options{DisplayID: 5}).output([]Display{other}); err != nil || d.ID != other.ID {
+		t.Errorf("captured display %d, %v", d.ID, err)
+	}
+}
+
+func TestStopError(t *testing.T) {
+	const message = "capture stopped: Failed to find any displays or windows to capture"
+	for _, lost := range []bool{false, true} {
+		h := newHarness()
+		h.fail(stopError(message, lost))
+		_, err := h.Next(t.Context())
+		if errors.Is(err, ErrDisplayLost) != lost || !strings.Contains(err.Error(), message) {
+			t.Errorf("display lost %v: %v", lost, err)
+		}
+		h.Close()
 	}
 }
 

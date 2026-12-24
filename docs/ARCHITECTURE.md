@@ -226,8 +226,8 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 ### Capture
 
-- Display index 0 is the main display. Other displays follow in ScreenCaptureKit order.
-- While streaming, `--display 0`, the default, follows the current main display. Any other index is resolved to its macOS display ID when the host starts, and every session uses that screen. If it is gone, the session is refused, so a changed display list never exposes another screen.
+- Display index 0 is only ever the main display. If macOS identifies none, capture fails instead of using another screen. Other displays follow in ScreenCaptureKit order.
+- While streaming, `--display 0`, the default, follows the current main display. A session moves to a new one only when [its display is disconnected](#display-changes). Any other index is resolved to its macOS display ID when the host starts, and every session uses that screen. If it is gone, the session is refused, so a changed display list never exposes another screen.
 - The default output uses the display's physical pixels from `CGDisplayCopyDisplayMode` with `scalesToFit` off, up to 2560 × 1440. An explicit 1080p or 720p output keeps the aspect ratio, rounds the width to an even number and turns `scalesToFit` on so the whole display is scaled on the GPU. No output may exceed 2560 × 1440. The host never scales up and never scales down unless asked.
 - `SCStreamConfiguration` uses `x420` (10-bit 4:2:0 video range), the sRGB colour space, a queue depth of 4 and a visible cursor. The minimum frame interval is three quarters of the frame period, because exactly one period dropped about two frames a second at 60 Hz. ScreenCaptureKit writes BT.601 YCbCr whatever matrix is requested, so the host replaces the colour space attachment with sRGB transfer and BT.601 matrix tags. VideoToolbox then converts to the BT.709 matrix that the stream declares ([measurements](research/lan-streaming.md#dark-tones-are-too-light)).
 - Only frames with status `Complete` are used. The host holds the latest one for refreshes.
@@ -249,7 +249,25 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 - Screen Recording permission belongs to the terminal app that runs the host. Without it the host asks macOS to prompt and exits with instructions.
 - Before capture starts, the host reports a clear error when there is no display (a headless Mac needs a display or an HDMI dummy plug), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
 - After display and encoder setup, `StartContext` requests capture asynchronously. Its context bounds display lookup and encoder setup, though a native call that has already begun cannot be interrupted. `Next` reports a startup error if ScreenCaptureKit fails or no encoded frame arrives within 10 seconds. Callers must close the capturer even during startup. If startup succeeds after shutdown, the completion handler stops the stream.
-- If capture stops because of a display change, sleep, lock or lost permission, recording stops with an error. A streaming host ends the session, releases capture and keeps listening.
+- If capture stops because of a display change, sleep, lock or lost permission, recording stops with an error. A streaming host moves to the new main display if the [rules below](#display-changes) allow it. Otherwise it ends the session, releases capture and keeps listening.
+
+### Display changes
+
+A session that follows the main display continues when that display is disconnected or restored, for example by an HDMI switch. [Spec 007](specs/007-display-switch.md) defines the rules and `cmd/host/source.go` implements them.
+
+1. ScreenCaptureKit stops with `SCStreamErrorNoCaptureSource`. No other code starts a recovery, and the message text is never used.
+2. The host ends the session if the Mac is locked or its lock state is unknown. Otherwise it closes the old capture and lists the displays again. It ends the session if the lost display is still there. CoreGraphics is not used for this, because it [still reported lost displays as online](research/lan-streaming.md#stop-code-and-lock-detection).
+3. It starts capture on the current main display and waits for the first IDR. It tries again every 100 ms while there is no main display or the new one disappears too. Any other error ends the session.
+4. It checks the lock again, then sends the next `SESSION_CONFIG` with that IDR on a new stream. The client keeps its last picture until then and rebuilds its decoder.
+
+One 10-second deadline runs from the loss until the IDR is ready. The native calls run on their own goroutine, so the session ends on time even if one is stuck. The source then waits for that call before it is released, and new viewers are refused as busy until it returns.
+
+Frame IDs, frame rate and bitrate carry over. `ConfigID` rises by one for each successful switch. Timestamps continue from the time since the session's first picture. The client restarts its [playback clock](#playback-timing) for each configuration, so the two captures need no exact alignment.
+
+Two limits are known.
+
+- With two monitors, a session that moved to the second one stays there when the first returns, because macOS does not stop the capture. Reconnect to follow the main display again.
+- If the viewer has just asked for a [refresh](#recovery-and-stream-switching) when the display disappears, its 450 ms failure limit still applies. It disconnects if the new picture takes longer. The [measured switches](research/lan-streaming.md#stop-code-and-lock-detection) had a picture ready on the Mac within 155 ms.
 
 ## Windows client
 
@@ -331,7 +349,7 @@ freeair/
 │       ├── renderer_windows.go     # `windows.LoadLibraryEx` bindings to `win_renderer.dll`
 │       └── stub_nonwindows.go      # Build-tagged stub for `!windows`
 ├── tools/
-│   ├── capture-probe/              # Milestone 2 capture measurements
+│   ├── capture-probe/              # Capture measurements and the display-switch probe
 │   └── test-pattern/               # Motion, clock, sharpness and chroma test page
 └── native/
     └── win_renderer/

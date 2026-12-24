@@ -2,7 +2,7 @@ package capture
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Foundation -framework CoreGraphics -framework CoreMedia -framework CoreVideo -framework ScreenCaptureKit -framework VideoToolbox
+#cgo LDFLAGS: -framework Foundation -framework CoreGraphics -framework CoreMedia -framework CoreVideo -framework IOKit -framework ScreenCaptureKit -framework VideoToolbox
 #include "capture_darwin.h"
 */
 import "C"
@@ -63,6 +63,10 @@ func checkAccess() error {
 // Displays lists the capturable displays with the main display first.
 func Displays() ([]Display, error) { return displays(maxListWait, nil) }
 
+// ScreenLocked reports whether the login session is locked, not on the screen or
+// in an unknown state.
+func ScreenLocked() bool { return C.faScreenLocked() != 0 }
+
 // displays waits at most limit for macOS. If content is not nil it receives a
 // reference to the lookup for faStart, to be freed with faReleaseContent.
 func displays(limit time.Duration, content *unsafe.Pointer) ([]Display, error) {
@@ -76,7 +80,7 @@ func displays(limit time.Duration, content *unsafe.Pointer) ([]Display, error) {
 		return nil, fmt.Errorf("capture: %s", C.GoString(&cerr[0]))
 	}
 	if n == 0 {
-		return nil, errors.New("capture: no displays found; a Mac without a monitor needs a connected display or an HDMI dummy plug")
+		return nil, fmt.Errorf("%w; a Mac without a monitor needs a connected display or an HDMI dummy plug", ErrNoMainDisplay)
 	}
 	ds := make([]Display, n)
 	for i := range ds {
@@ -157,8 +161,8 @@ func faGoEncoded(id C.uintptr_t, status C.int, data *C.uint8_t, size C.size_t, n
 }
 
 //export faGoStopped
-func faGoStopped(id C.uintptr_t, message *C.char) {
+func faGoStopped(id C.uintptr_t, message *C.char, displayLost C.int) {
 	if c := lookup(id); c != nil {
-		c.fail(errors.New("capture: " + C.GoString(message)))
+		c.fail(stopError(C.GoString(message), displayLost != 0))
 	}
 }

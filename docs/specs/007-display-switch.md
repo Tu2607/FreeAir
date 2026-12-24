@@ -1,6 +1,6 @@
 # 007: Display-switch recovery
 
-Status: approved on 2026-12-23. Not implemented yet. Part of Milestone 5, followed by [008](008-stand-in-resolution.md).
+Status: approved on 2026-12-23. Implemented, with the automated tests passing. A [first run on the real HDMI switch](../research/lan-streaming.md#display-switch-recovery) passed. The remaining hardware checks are pending. Part of Milestone 5, followed by [008](008-stand-in-resolution.md).
 
 ## Objective
 

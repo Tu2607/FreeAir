@@ -23,6 +23,9 @@ type fakeCapture struct {
 	frames    chan capture.Frame
 	failure   error // returned instead of idling
 	stats     capture.Stats
+	display   capture.Display
+	lost      chan error    // ends a blocked Next
+	closing   time.Duration // how long Close takes
 	made      int
 	released  map[int]int // releases per frame
 	refreshes int
@@ -30,7 +33,8 @@ type fakeCapture struct {
 }
 
 func newFakeCapture(t *testing.T) *fakeCapture {
-	return &fakeCapture{t: t, frames: make(chan capture.Frame, 32), released: map[int]int{}}
+	return &fakeCapture{t: t, frames: make(chan capture.Frame, 32), released: map[int]int{}, lost: make(chan error, 1),
+		display: capture.Display{ID: 7, Width: 2560, Height: 1440, Main: true}}
 }
 
 // queue adds one frame per letter: I for an IDR, P for a dependent frame. The
@@ -46,8 +50,8 @@ func (c *fakeCapture) queue(kinds string) {
 	}
 }
 
-func (c *fakeCapture) Display() capture.Display { return capture.Display{ID: 7, Main: true} }
-func (c *fakeCapture) Size() (int, int)         { return 2560, 1440 }
+func (c *fakeCapture) Display() capture.Display { return c.display }
+func (c *fakeCapture) Size() (int, int)         { return c.display.Width, c.display.Height }
 func (c *fakeCapture) Next(ctx context.Context) (capture.Frame, error) {
 	if err := ctx.Err(); err != nil {
 		return capture.Frame{}, err
@@ -63,13 +67,25 @@ func (c *fakeCapture) Next(ctx context.Context) (capture.Frame, error) {
 	select {
 	case f := <-c.frames:
 		return f, nil
+	case err := <-c.lost:
+		return capture.Frame{}, err
 	case <-ctx.Done():
 		return capture.Frame{}, ctx.Err()
 	}
 }
-func (c *fakeCapture) Refresh()             { c.refreshes++ }
-func (c *fakeCapture) Stats() capture.Stats { return c.stats }
-func (c *fakeCapture) Close() error         { c.closes++; return nil }
+func (c *fakeCapture) Refresh()             { c.open("Refresh"); c.refreshes++ }
+func (c *fakeCapture) Stats() capture.Stats { c.open("Stats"); return c.stats }
+func (c *fakeCapture) Close() error {
+	c.closes++
+	time.Sleep(c.closing)
+	return nil
+}
+
+func (c *fakeCapture) open(call string) {
+	if c.closes != 0 {
+		c.t.Errorf("%s called on the closed capture of display %d", call, c.display.ID)
+	}
+}
 
 // releasedOnce checks the first n frames; no other frame may be released.
 func (c *fakeCapture) releasedOnce(n int) {
@@ -88,7 +104,9 @@ func (c *fakeCapture) releasedOnce(n int) {
 func newSource(c *fakeCapture, log *bytes.Buffer) *source {
 	return &source{
 		options: capture.Options{FPS: 60, BitrateMbps: 100}, log: log,
-		start: func(context.Context, capture.Options) (capturer, error) { return c, nil },
+		start:    func(context.Context, capture.Options) (capturer, error) { return c, nil },
+		displays: func() ([]capture.Display, error) { return nil, capture.ErrNoMainDisplay },
+		locked:   func() bool { return false },
 	}
 }
 
@@ -156,6 +174,10 @@ func TestConfigureFailuresCleanUp(t *testing.T) {
 		"start fails": {func(s *source, _ *fakeCapture, _ *proto.Hello) {
 			s.start = func(context.Context, capture.Options) (capturer, error) { return nil, failed }
 		}, "start failed", 0},
+		"no main display": {func(s *source, _ *fakeCapture, _ *proto.Hello) {
+			s.start = func(context.Context, capture.Options) (capturer, error) { return nil, capture.ErrNoMainDisplay }
+		}, "no main display", 0},
+		"display lost":  {func(_ *source, c *fakeCapture, _ *proto.Hello) { c.failure = capture.ErrDisplayLost }, "disconnected", 1},
 		"size differs":  {func(_ *source, _ *fakeCapture, h *proto.Hello) { h.Width, h.Height = 1920, 1080 }, "captured at 2560x1440", 1},
 		"capture fails": {func(_ *source, c *fakeCapture, _ *proto.Hello) { c.failure = failed }, "start failed", 1},
 		"no first IDR":  {func(*source, *fakeCapture, *proto.Hello) {}, "deadline exceeded", 1},
@@ -208,6 +230,19 @@ type session struct {
 	done    chan error
 }
 
+// wait returns the result of run. It gives up after a minute, because the
+// statistics timer would keep a bubble with an endless session busy forever.
+func (r *session) wait(t *testing.T) error {
+	t.Helper()
+	select {
+	case err := <-r.done:
+		return err
+	case <-time.After(time.Minute):
+		t.Fatal("run did not end")
+		return nil
+	}
+}
+
 func startSession(t *testing.T, s *source, send sendFunc) *session {
 	t.Helper()
 	if _, err := s.Configure(t.Context(), hello); err != nil {
@@ -251,7 +286,7 @@ func TestRunBackpressure(t *testing.T) {
 			t.Errorf("sent %d dropped %d", s.sent.Load(), s.dropped.Load())
 		}
 		r.cancel()
-		if err := <-r.done; !errors.Is(err, context.Canceled) {
+		if err := r.wait(t); !errors.Is(err, context.Canceled) {
 			t.Errorf("run: %v", err)
 		}
 		// Dropped frames are already released; the sender still owns the rest.
@@ -276,7 +311,7 @@ func TestRunErrorsReleaseFrame(t *testing.T) {
 		c.queue("IP")
 		s := newSource(c, new(bytes.Buffer))
 		r := startSession(t, s, func(context.Context, proto.SessionConfig, proto.Frame, func()) error { return broken })
-		if err := <-r.done; !errors.Is(err, broken) {
+		if err := r.wait(t); !errors.Is(err, broken) {
 			t.Fatalf("send failure: %v", err)
 		}
 		s.Close()
@@ -290,7 +325,7 @@ func TestRunErrorsReleaseFrame(t *testing.T) {
 			release()
 			return nil
 		})
-		if err := <-r.done; !errors.Is(err, broken) {
+		if err := r.wait(t); !errors.Is(err, broken) {
 			t.Fatalf("capture failure: %v", err)
 		}
 		s.Close()
@@ -320,7 +355,7 @@ func TestIdleDesktopServicesRefreshAndStatus(t *testing.T) {
 		r.reports <- proto.Status{LastDecodedFrame: &id, LastPresentedFrame: &id, QueueDepth: 2, DroppedFrames: 3}
 		time.Sleep(time.Second)
 		r.cancel()
-		<-r.done
+		r.wait(t)
 		s.Close()
 		want := `viewer connected: main display (ID 7), 2560x1440, 60 fps, 100 Mbps
   1 fps |    1.0 Mbps | encode  12.0 ms | IDR 1 | drops 0 | sent 1 | client presented none (q=0 drop=0)

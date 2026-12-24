@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -41,14 +42,20 @@ func TestEndToEnd(t *testing.T) {
 
 	var screen atomic.Pointer[fakeScreen]
 	var started atomic.Int32
+	var small atomic.Bool // the next screen is 1080p
 	src := &source{
 		options: capture.Options{FPS: 60, BitrateMbps: 100}, log: io.Discard,
 		start: func(context.Context, capture.Options) (capturer, error) {
 			s := newFakeScreen()
+			if small.Load() {
+				s.width, s.height = 1920, 1080
+			}
 			screen.Store(s)
 			started.Add(1)
 			return s, nil
 		},
+		displays: func() ([]capture.Display, error) { return nil, capture.ErrNoMainDisplay },
+		locked:   func() bool { return false },
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	reports, served := make(chan error, 16), make(chan error, 1)
@@ -148,10 +155,41 @@ func TestEndToEnd(t *testing.T) {
 		t.Logf("host: %v", sessionResult(<-reports))
 	})
 
+	t.Run("display switch", func(t *testing.T) {
+		r := new(fakeRenderer)
+		p, quit, done := view(r)
+		s := waitForScreen(3)
+		s.move(30)
+		settled(p)
+		for i := range int32(2) { // to a 1080p display and back
+			small.Store(i == 0)
+			before := p.Stats().FramesPresented
+			s.lost <- capture.ErrDisplayLost
+			next := waitForScreen(4 + i)
+			next.move(30)
+			settled(p)
+			if n := p.Stats().FramesPresented - before; n < 20 {
+				t.Errorf("switch %d: presented only %d of 31 pictures", i+1, n)
+			}
+			if s.closes.Load() != 1 {
+				t.Errorf("switch %d: lost capture closed %d times", i+1, s.closes.Load())
+			}
+			s = next
+		}
+		quit()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("viewer quit: %v", err)
+		}
+		t.Logf("host: %v", <-reports)
+		if want := [][2]uint32{{2560, 1440}, {1920, 1080}, {2560, 1440}}; !slices.Equal(r.sizes, want) {
+			t.Errorf("renderer sizes %v, want %v", r.sizes, want)
+		}
+	})
+
 	t.Run("revocation", func(t *testing.T) {
 		r := new(fakeRenderer)
 		p, _, done := view(r)
-		waitForScreen(3)
+		waitForScreen(6)
 		settled(p)
 		pin, _ := hostPins.Load()
 		if err := hostPins.CompareAndSwap(pin, nil); err != nil { // as --forget does in another process
@@ -168,8 +206,8 @@ func TestEndToEnd(t *testing.T) {
 		if err := <-done; !errors.Is(err, transport.ErrUntrustedPeer) {
 			t.Errorf("reconnect: %v", err)
 		}
-		if started.Load() != 3 {
-			t.Errorf("capture started %d times, want 3", started.Load())
+		if started.Load() != 6 {
+			t.Errorf("capture started %d times, want 6", started.Load())
 		}
 	})
 
@@ -183,6 +221,9 @@ func TestEndToEnd(t *testing.T) {
 // latest picture.
 type fakeScreen struct {
 	frames    chan capture.Frame
+	lost      chan error // ends the capture
+	width     int
+	height    int
 	begin     time.Time
 	mu        sync.Mutex
 	made      int
@@ -193,7 +234,7 @@ type fakeScreen struct {
 }
 
 func newFakeScreen() *fakeScreen {
-	s := &fakeScreen{frames: make(chan capture.Frame, 8), begin: time.Now()}
+	s := &fakeScreen{frames: make(chan capture.Frame, 8), lost: make(chan error, 1), width: 2560, height: 1440, begin: time.Now()}
 	s.emit(true)
 	return s
 }
@@ -224,7 +265,7 @@ func (s *fakeScreen) move(pictures int) {
 
 func (s *fakeScreen) idle() bool               { return len(s.frames) == 0 }
 func (s *fakeScreen) Display() capture.Display { return capture.Display{ID: 1, Main: true} }
-func (s *fakeScreen) Size() (int, int)         { return 2560, 1440 }
+func (s *fakeScreen) Size() (int, int)         { return s.width, s.height }
 func (s *fakeScreen) Refresh()                 { s.refreshes.Add(1); s.emit(true) }
 func (s *fakeScreen) Stats() capture.Stats     { return capture.Stats{} }
 func (s *fakeScreen) Close() error             { s.closes.Add(1); return nil }
@@ -232,6 +273,8 @@ func (s *fakeScreen) Next(ctx context.Context) (capture.Frame, error) {
 	select {
 	case f := <-s.frames:
 		return f, nil
+	case err := <-s.lost:
+		return capture.Frame{}, err
 	case <-ctx.Done():
 		return capture.Frame{}, ctx.Err()
 	}
@@ -240,13 +283,17 @@ func (s *fakeScreen) Next(ctx context.Context) (capture.Frame, error) {
 // fakeRenderer keeps the newest three candidates, as the native renderer does.
 type fakeRenderer struct {
 	ids     []uint64
+	sizes   [][2]uint32 // of every configured stream
 	stats   clientwin.Stats
 	damage  atomic.Bool
 	present atomic.Pointer[error]
 	closed  atomic.Bool
 }
 
-func (r *fakeRenderer) ConfigureStream(w, h uint32) error { r.ids = nil; return nil }
+func (r *fakeRenderer) ConfigureStream(w, h uint32) error {
+	r.ids, r.sizes = nil, append(r.sizes, [2]uint32{w, h})
+	return nil
+}
 
 func (r *fakeRenderer) Decode(picture []byte, id uint64, flags clientwin.DecodeFlags) error {
 	if r.damage.CompareAndSwap(true, false) {

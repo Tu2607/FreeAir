@@ -33,13 +33,29 @@ const (
 	statusTooLarge = 3 // an encoded sample exceeded proto.MaxPictureBytes
 )
 
-// ErrClosed is returned by Next after Close.
-var ErrClosed = errors.New("capture: closed")
+var (
+	// ErrClosed is returned by Next after Close.
+	ErrClosed = errors.New("capture: closed")
+	// ErrDisplayLost means that macOS stopped capture because the display is
+	// gone, for example when a monitor is switched to another device.
+	ErrDisplayLost = errors.New("capture: the display was disconnected")
+	// ErrNoMainDisplay means that macOS lists no main display at the moment.
+	ErrNoMainDisplay = errors.New("capture: no main display found")
+)
+
+// stopError explains why the platform stopped capture. displayLost comes from
+// the macOS error code, never from the message.
+func stopError(message string, displayLost bool) error {
+	if displayLost {
+		return fmt.Errorf("%w: %s", ErrDisplayLost, message)
+	}
+	return errors.New("capture: " + message)
+}
 
 // Options selects the display and encoding settings. Height 0 keeps the
 // display's native pixels; 1080 and 720 request an explicit downscale.
 type Options struct {
-	Display     int    // index from Displays
+	Display     int    // index from Displays; 0 is only ever the main display
 	DisplayID   uint32 // if set, selects this display and Display is ignored
 	Height      int
 	FPS         int
@@ -65,6 +81,10 @@ func (o Options) Validate() error {
 // outputSize.
 func (o Options) output(ds []Display) (d Display, w, h int, scale bool, err error) {
 	i := o.Display
+	if i == 0 && o.DisplayID == 0 && (len(ds) == 0 || !ds[0].Main) {
+		// The first display in the list could be any other screen.
+		return d, 0, 0, false, fmt.Errorf("%w; --list-displays shows %d other display(s)", ErrNoMainDisplay, len(ds))
+	}
 	if o.DisplayID != 0 {
 		i = slices.IndexFunc(ds, func(d Display) bool { return d.ID == o.DisplayID })
 		if i < 0 {
@@ -148,8 +168,8 @@ func ended(ctx context.Context) error {
 	return nil
 }
 
-// Display is a capturable display. Index 0 is the main display. Width and
-// Height are physical pixels.
+// Display is a capturable display. Index 0 is the main display if macOS
+// identifies one. Width and Height are physical pixels.
 type Display struct {
 	Index         int
 	ID            uint32
