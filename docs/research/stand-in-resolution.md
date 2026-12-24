@@ -32,4 +32,18 @@ The same Windows client stayed connected throughout the wired session. The viewe
 
 Repeated `status` checks during streaming caused no observed interruption. Host and client reported zero drops through frame 830. Both keys remained absent 15 seconds after the Dell returned. The digest of other preferences differed between the post-boot and post-switch checks. We did not identify which values changed or why.
 
-The [restart sequence](../ARCHITECTURE.md#stand-in-resolution) preserved the reset on this Mac. These results support the cached configuration hypothesis without identifying the writer or proving that a restart is the only way to apply changes. The [joint checks](../TESTING.md#stand-in-resolution-checks) still need the reverse test with the FreeAir `1440p` command and the remaining 007 hardware checks.
+The [restart sequence](../ARCHITECTURE.md#stand-in-resolution) preserved the reset on this Mac. These results support the cached configuration hypothesis without identifying the writer or proving that a restart is the only way to apply changes.
+
+## Restoring 1440p and switching after restart
+
+**Passed on 2026-12-23.** With the Dell active, `freeair-host --stand-in-resolution 1440p` saved both integer values. The digest of unrelated preferences matched immediately before and after the command. We restarted at 22:08:40 PST with the Dell connected. Both values survived. The digest returned to the earlier boot baseline and stayed there through the HDMI test.
+
+The host built from `91101d5` streamed to one Windows client over wired Ethernet. The viewer confirmed 1440p on the PS5 input and again after switching back. Both displays reported 2560 × 1440 at 60 Hz.
+
+| Time (PST) | Main display | Host recovery |
+| --- | --- | --- |
+| 22:11:05 | Dell U2717D (ID 3) | Initial stream |
+| 22:11:21 | Stand-in (ID 4) | 122 ms |
+| 22:12:01 | Dell U2717D (ID 3) | 142 ms |
+
+The same session continued through both switches and repeated `status` checks. At 22:12:16 the saved pair was still present. The host reported zero drops through frame 1217 and the client reported zero drops through presented frame 1216. Host recovery times exclude Windows presentation latency. The display refresh rate does not establish sustained playback FPS. The [remaining hardware checks](../TESTING.md#stand-in-resolution-checks) include the long 007 session and testing status without Screen Recording permission.
