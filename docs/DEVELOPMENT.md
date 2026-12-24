@@ -27,7 +27,7 @@ go build -o freeair-host ./cmd/host
 
 The host needs cgo and the Xcode Command Line Tools. `capture_darwin.m` compiles with ARC through the cgo flags in `capture_darwin.go`. Other platforms build `capture_stub.go`, so `go vet ./...` and `go test ./...` still run there and `cmd/host` cross-compiles without cgo. To check the bridge with extra warnings, run `CGO_CFLAGS='-Wall -Wextra' go build -a ./internal/capture`.
 
-FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md). The [display-switch probe](../tools/capture-probe/display-switch.m) builds the same way and logs [stop codes and lock state](research/lan-streaming.md#stop-code-and-lock-detection).
+FFmpeg from Homebrew (`ffprobe`, `ffplay`) checks recordings during development only; nothing links it. The standalone [capture probe](../tools/capture-probe/probe.m) builds with `clang` as described in its header and records the [hardware measurements](research/macos-capture-encode.md). The [display-switch probe](../tools/capture-probe/display-switch.m) builds the same way and logs [stop codes and lock state](research/display-switching.md#stop-code-and-lock-detection).
 
 ## Building the client
 

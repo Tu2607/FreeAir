@@ -42,7 +42,7 @@ The client estimates the host's clock from the smallest arrival offset over the 
 
 ## Continue on the new main display after a display change
 
-The Mac's monitor is shared through an HDMI switch, so losing it is normal use and should not end the session. The host continues only when ScreenCaptureKit reports a missing capture source and a fresh list confirms it. The [lock keys](../research/lan-streaming.md#stop-code-and-lock-detection) are undocumented, so the host reads two and treats a missing session or an unexpected value as locked. This cannot cover every change in macOS, because one key may be derived from the other. Repeat the locked switch after each macOS update. Continuing across a lock would need its own security decision. See [display changes](../ARCHITECTURE.md#display-changes).
+The Mac's monitor is shared through an HDMI switch, so losing it is normal use and should not end the session. The host continues only when ScreenCaptureKit reports a missing capture source and a fresh list confirms it. The [lock keys](../research/display-switching.md#stop-code-and-lock-detection) are undocumented, so the host reads two and treats a missing session or an unexpected value as locked. This cannot cover every change in macOS, because one key may be derived from the other. Repeat the locked switch after each macOS update. Continuing across a lock would need its own security decision. See [display changes](../ARCHITECTURE.md#display-changes).
 
 ## Reconnect by rerunning the client
 

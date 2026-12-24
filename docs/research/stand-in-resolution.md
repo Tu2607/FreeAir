@@ -1,10 +1,61 @@
-# Stand-in resolution after reset
+# Stand-in resolution
 
-**On 2026-12-23, switching HDMI without restarting the Mac failed to restore the default resolution.** Both times, the stand-in stayed at 2560 × 1440 at 60 Hz even though the saved override was absent. Both keys reappeared several seconds after the Dell returned. No one ran the `1440p` command during these tests.
+When no monitor is connected, macOS creates a stand-in display, by default at 1920 × 1080. This is the research and verification behind [spec 008](../specs/008-stand-in-resolution.md), all from 2026-12-23 on the M4 Mac mini running macOS 27.3.1 (26C91). Times are PST.
 
-## Observations
+**Two undocumented system-wide settings make the stand-in 2560 × 1440.** They affect every user and may stop working after a macOS update. The [command](../ARCHITECTURE.md#stand-in-resolution) that manages them passed all its hardware checks.
 
-The Mac ran macOS 27.3.1 (26C91) with the [system-wide 1440p override](lan-streaming.md#system-wide-stand-in-trial) active. We ran the [008](../specs/008-stand-in-resolution.md) host from `09cc358` with the Dell U2717D connected. Switching the monitor to the PS5 left macOS using its stand-in. Times below are PST.
+| Finding | Evidence |
+| --- | --- |
+| The stand-in offers no 1440p mode to select | [Available modes](#available-modes) |
+| Setting the size for one user has no effect | [User-level setting](#user-level-setting) |
+| Setting it system-wide works after a restart | [System-wide setting](#system-wide-setting) |
+| `reset` without a restart does not last | [Reset without restarting](#reset-without-restarting) |
+| `reset` with a restart gives 1080p again | [Reset and restart](#reset-followed-by-restart-and-live-hdmi-switching) |
+| `1440p` with a restart gives 1440p again | [Restore and restart](#restoring-1440p-and-switching-after-restart) |
+| `status` needs no Screen Recording access | [Permission check](#status-without-screen-recording-permission) |
+
+## Available modes
+
+A read-only probe queried the main display in a fresh process on each input. Each sample had one online display.
+
+| HDMI input | Mac display ID | Current pixels at 60 Hz | Standard modes | Expanded modes | Private modes |
+|---|---:|---|---:|---:|---:|
+| PS5 | 8 | 1920 × 1080 | 1 | 1 | 1 |
+| Mac (Dell U2717D) | 1 | 2560 × 1440 | 31 | 56 | 68 |
+| PS5 again | 9 | 1920 × 1080 | 1 | 1 | 1 |
+
+The probe called `CGDisplayCopyAllDisplayModes` with and without `kCGDisplayShowDuplicateLowResolutionModes`, and checked the private CGS mode list used by [displayplacer](https://github.com/jakehilborn/displayplacer/blob/master/src/Header.h). Selecting an existing mode cannot give 1440p. No mode was changed.
+
+A separate long-running probe registered a CoreGraphics reconfiguration callback but logged neither switch. The cause is unknown, so the results here come from fresh processes.
+
+## Where the size comes from
+
+Read-only inspection of SkyLight with `dyld_info` showed that `CAWSManager::select_display_set` reads two integer preferences when no enabled display is online. It passes them as the only mode to `CAVirtualDisplay::make_display`. The vendor and model (`756e6b6e/76697274`) match the stand-ins above.
+
+| WindowServer preference | Default | Allowed range | Trial |
+|---|---:|---:|---:|
+| `DefaultVFBWide` | 1920 | 1024–4096 | 2560 |
+| `DefaultVFBHigh` | 1080 | 768–2160 | 1440 |
+
+The similarly named `virtualDisplayWidth` and `virtualDisplayHeight` belong to AirPlay.
+
+## User-level setting
+
+Both keys were written to the current user's `com.apple.windowserver.displays` ByHost domain. They read back correctly and survived a restart, but the stand-in stayed at 1920 × 1080 both before and after it. On this build SkyLight's `CGSGetPerUserPerMachineKeys` lists only `DisplaySets`, `account` and `last_mode`, which may explain why. The two keys were then removed.
+
+## System-wide setting
+
+Both keys were originally absent. After a backup, administrator rights were used to set 2560 and 1440 in `/Library/Preferences/com.apple.windowserver.displays.plist`. All other values matched the backup.
+
+**It worked after a restart.** Both keys survived. Switching to the PS5 replaced the Dell (`10ac/40eb`) with the stand-in, and two fresh processes three seconds apart reported 2560 × 1440 at 60 Hz in logical and physical pixels. Switching back restored the Dell at 1440p. A maximized VS Code window stayed maximized.
+
+**It looked right on the PC.** The Milestone 4 host still ended the session at each switch. After reconnecting on the PS5 input, the 1440p picture filled the screen without black borders. The user saw no ghosting while moving the mouse or scrolling, and video looked good. The stand-in showed a different wallpaper from the Dell.
+
+Keeping the same size did not keep the session, because the display ID changes. [Display-switch recovery](display-switching.md) solves that.
+
+## Reset without restarting
+
+**Switching HDMI without restarting did not restore the default size.** The stand-in stayed at 2560 × 1440 both times, although the saved values were absent. Both keys reappeared several seconds after the Dell returned. No one ran the `1440p` command during these tests. They used the 008 host from `09cc358` with the system-wide setting active.
 
 | Trial | Stand-in first observed | Dell first observed on return | Saved values |
 | --- | --- | --- | --- |
@@ -12,11 +63,9 @@ The Mac ran macOS 27.3.1 (26C91) with the [system-wide 1440p override](lan-strea
 | Reset at 21:26:50.236, leave the Dell connected | Never | Dell stayed active | Both absent for all 362 samples over 90.25 s |
 | Switch after the control, without another reset | 21:30:00.739 | 21:30:37.489 | Both absent until 21:30:45.280, then 2560 and 1440 about 7.8 s after return |
 
-The first rewrite occurred about 30 seconds after reset and the second about 235 seconds after reset. The timing fits a delayed write following the monitor's return better than a fixed 30-second timer after reset. We did not identify the writer or confirm whether WindowServer cached the values.
+The first rewrite came about 30 seconds after the reset and the second about 235 seconds after it. This fits a delayed write after the monitor returns better than a fixed timer. We did not identify the writer or confirm that WindowServer caches the values.
 
-## Measurement
-
-We launched a fresh `freeair-host --stand-in-resolution status` process every 250 ms and read the system display preferences file before and after each invocation. Display times mark the start of the first sample reporting that display. The longest gap between samples was 434 ms. Reset and rewrite times come from file modification timestamps. The [digest of all other preferences](../TESTING.md#stand-in-resolution-checks) stayed the same across all three trials. A final `defaults read` confirmed both 1440p values.
+**Method.** A fresh `freeair-host --stand-in-resolution status` ran every 250 ms, with the preferences file read before and after each run. The longest gap between samples was 434 ms. Reset and rewrite times are file modification times. The [digest of all other preferences](../TESTING.md#stand-in-resolution-checks) stayed the same across all three trials.
 
 ## Reset followed by restart and live HDMI switching
 
@@ -46,4 +95,13 @@ The host built from `91101d5` streamed to one Windows client over wired Ethernet
 | 22:11:21 | Stand-in (ID 4) | 122 ms |
 | 22:12:01 | Dell U2717D (ID 3) | 142 ms |
 
-The same session continued through both switches and repeated `status` checks. At 22:12:16 the saved pair was still present. The host reported zero drops through frame 1217 and the client reported zero drops through presented frame 1216. Host recovery times exclude Windows presentation latency. The display refresh rate does not establish sustained playback FPS. The [remaining hardware checks](../TESTING.md#stand-in-resolution-checks) include the long 007 session and testing status without Screen Recording permission.
+The same session continued through both switches and repeated `status` checks. At 22:12:16 the saved pair was still present. The host reported zero drops through frame 1217 and the client reported zero drops through presented frame 1216. Host recovery times exclude Windows presentation latency. The display refresh rate does not establish sustained playback FPS.
+
+## Status without Screen Recording permission
+
+**Passed on 2026-12-23 at 22:21 PST** with the host built from `91101d5`, on the PS5 input while the same build streamed to the PC. We started a terminal session that gave up the privacy permissions of the app that launched it. macOS confirmed before and after the command that the session had no Screen Recording access. No permission was revoked and no separate terminal app was used.
+
+- `status` reported the saved 1440p pair, the active stand-in and 2560 × 1440 at 60 Hz, then exited with code 0. No status process was left running.
+- The macOS privacy log shows no Screen Recording request and no prompt. Its only entries for the command are silent input-monitoring checks (`ListenEvent`) from connecting to the window server.
+- A second run in a sandbox gave the same output. The sandbox kills the process if it tries to use the network, Keychain, FreeAir's pairing folder, `sudo`, `defaults` or the ScreenCaptureKit service. Control commands that touched the network and the pairing folder were killed.
+- The stream continued with zero drops.

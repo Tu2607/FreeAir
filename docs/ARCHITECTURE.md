@@ -68,7 +68,7 @@ While streaming, the viewer chooses the frame rate unless `--fps` is given, in w
 
 When the monitor disconnects, macOS can supply a stand-in display. Run `--stand-in-resolution` alone as your normal user. Start with `status` to see the saved setting and current main display separately. To request 2560 × 1440, choose `1440p`. To undo it, choose `reset` and let macOS choose the size.
 
-**Keep the monitor connected to the Mac and restart before switching HDMI.** After restart, check the saved setting with `status`, then switch away and check the stand-in's actual resolution. In [two tests without a restart](research/stand-in-resolution.md), the stand-in stayed at 1440p after `reset` and the deleted values returned shortly after the monitor reconnected. When we [restarted before switching](research/stand-in-resolution.md#reset-followed-by-restart-and-live-hdmi-switching), the reset persisted and the stand-in used 1080p on the test Mac.
+**Keep the monitor connected to the Mac and restart before switching HDMI.** After restart, check the saved setting with `status`, then switch away and check the stand-in's actual resolution. In [two tests without a restart](research/stand-in-resolution.md#reset-without-restarting), the stand-in stayed at 1440p after `reset` and the deleted values returned shortly after the monitor reconnected. When we [restarted before switching](research/stand-in-resolution.md#reset-followed-by-restart-and-live-hdmi-switching), the reset persisted and the stand-in used 1080p on the test Mac.
 
 The two WindowServer preferences are undocumented, affect every user and may stop working after an OS update. The host recognizes only two absent keys or the integer pair `DefaultVFBWide=2560` and `DefaultVFBHigh=1440`. After local confirmation, only `/usr/bin/defaults` runs through `/usr/bin/sudo`. Each key changes separately. The command checks the result and attempts to restore the first key if the second change fails. Avoid concurrent edits. If interrupted, check `status` before proceeding.
 
@@ -267,7 +267,7 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 A session that follows the main display continues when that display is disconnected or restored, for example by an HDMI switch. [Spec 007](specs/007-display-switch.md) defines the rules and `cmd/host/source.go` implements them.
 
 1. ScreenCaptureKit stops with `SCStreamErrorNoCaptureSource`. No other code starts a recovery, and the message text is never used.
-2. The host ends the session if the Mac is locked or its lock state is unknown. Otherwise it closes the old capture and lists the displays again. It ends the session if the lost display is still there. CoreGraphics is not used for this, because it [still reported lost displays as online](research/lan-streaming.md#stop-code-and-lock-detection).
+2. The host ends the session if the Mac is locked or its lock state is unknown. Otherwise it closes the old capture and lists the displays again. It ends the session if the lost display is still there. CoreGraphics is not used for this, because it [still reported lost displays as online](research/display-switching.md#stop-code-and-lock-detection).
 3. It starts capture on the current main display and waits for the first IDR. It tries again every 100 ms while there is no main display or the new one disappears too. Any other error ends the session.
 4. It checks the lock again, then sends the next `SESSION_CONFIG` with that IDR on a new stream. The client keeps its last picture until then and rebuilds its decoder.
 
@@ -275,10 +275,11 @@ One 10-second deadline runs from the loss until the IDR is ready. The native cal
 
 Frame IDs, frame rate and bitrate carry over. `ConfigID` rises by one for each successful switch. Timestamps continue from the time since the session's first picture. The client restarts its [playback clock](#playback-timing) for each configuration, so the two captures need no exact alignment.
 
-Two limits are known.
+Three limits are known.
 
 - With two monitors, a session that moved to the second one stays there when the first returns, because macOS does not stop the capture. Reconnect to follow the main display again.
-- If the viewer has just asked for a [refresh](#recovery-and-stream-switching) when the display disappears, its 450 ms failure limit still applies. It disconnects if the new picture takes longer. The [measured switches](research/lan-streaming.md#stop-code-and-lock-detection) had a picture ready on the Mac within 155 ms.
+- If the viewer has just asked for a [refresh](#recovery-and-stream-switching) when the display disappears, its 450 ms failure limit still applies. It disconnects if the new picture takes longer. In the [measured recoveries](research/display-switching.md) the host had one ready within 292 ms.
+- Running `--list-displays` during a stream can [stop capture without an error](research/display-switching.md#before-the-change). The session stays connected with a frozen picture. `--stand-in-resolution status` does not cause this.
 
 ## Windows client
 

@@ -102,7 +102,7 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
 - Implement [spec 007](specs/007-display-switch.md). Its automated tests run with `go test -race ./...`.
 - The [end-to-end test](#milestone-4-end-to-end-go-client--lan-streaming-cmdclient--internalclientwin) also switches to a 1080p screen in the middle of a session.
 - The default tests do not cover the macOS error codes and lock keys in `capture_darwin.m`. After each macOS update, switch the display once while the Mac is unlocked and once while it is locked. The stream must continue the first time and end the second time.
-- **Verification (Mac → Windows over LAN):** run the [hardware checks](specs/007-display-switch.md#hardware-checks) together with those of [spec 008](specs/008-stand-in-resolution.md).
+- **Verification (Mac → Windows over LAN):** run the [hardware checks](specs/007-display-switch.md#hardware-checks) together with those of [spec 008](specs/008-stand-in-resolution.md). Record results in [display switching](research/display-switching.md) and [stand-in resolution](research/stand-in-resolution.md).
 
 #### Stand-in resolution checks
 
@@ -113,7 +113,7 @@ Use a Mac host build containing both [007](specs/007-display-switch.md#hardware-
 3. Run `other_settings`, then `./freeair-host --stand-in-resolution reset`, then `other_settings` again. Require identical digests. Check that `status` shows no saved override. Restart with the monitor still connected to the Mac. Confirm the override is still absent before starting the stream. Switch away and back. Record the actual default size (previously 1920 × 1080) and verify the same session recovers both ways.
 4. Repeat the comparison with `./freeair-host --stand-in-resolution 1440p`. Verify the saved pair before and after restarting with the monitor connected, then switch away and back. Require a 2560 × 1440 stand-in and run the remaining 007 checks. Verify that the command exits after each invocation and streaming never requests admin access.
 
-For both changes, check `status` again after the monitor returns and at least 10 seconds later. Record any change in the saved values. In the [trials without a restart](research/stand-in-resolution.md), the override returned about 6–8 seconds after the Dell reappeared.
+For both changes, check `status` again after the monitor returns and at least 10 seconds later. Record any change in the saved values. In the [trials without a restart](research/stand-in-resolution.md#reset-without-restarting), the override returned about 6–8 seconds after the Dell reappeared.
 
 ```sh
 other_settings() {

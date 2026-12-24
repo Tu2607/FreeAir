@@ -1,10 +1,10 @@
 # 008: Stand-in resolution
 
-Status: approved on 2026-12-23. Implemented, pending [joint hardware checks](../TESTING.md#stand-in-resolution-checks). Part of Milestone 5, after [007](007-display-switch.md).
+Status: approved on 2026-12-23. Implemented. The automated tests and all [hardware checks](../research/stand-in-resolution.md) have passed. Part of Milestone 5, after [007](007-display-switch.md).
 
 ## Objective
 
-Let the user choose 1440p for the stand-in display that macOS creates when no monitor is connected. The [system-wide trial](../research/lan-streaming.md#system-wide-stand-in-trial) showed that this works on the test Mac.
+Let the user choose 1440p for the stand-in display that macOS creates when no monitor is connected. The [system-wide trial](../research/stand-in-resolution.md#system-wide-setting) showed that this works on the test Mac.
 
 ## Scope
 

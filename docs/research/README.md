@@ -16,7 +16,7 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 [macOS capture and encode probe](macos-capture-encode.md) records the step 003 hardware checks of ScreenCaptureKit and VideoToolbox, and the host verification results, including the reworded CPU criterion.
 
-[Stand-in resolution after reset](stand-in-resolution.md) records when the 1440p override returned during HDMI switching without a restart.
+[Stand-in resolution](stand-in-resolution.md) explains how the display that macOS creates without a monitor can run at 1440p, and records the hardware checks of step 008.
 
 ## Windows playback
 
@@ -24,4 +24,6 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 ## LAN streaming
 
-[LAN streaming validation](lan-streaming.md) records the Milestone 4 automated and hardware results and one open follow-up.
+[LAN streaming validation](lan-streaming.md) records the Milestone 4 automated and hardware results.
+
+[Display switching](display-switching.md) records how the stream survives an HDMI switch, with recovery times and client memory for step 007, including a three-hour run.

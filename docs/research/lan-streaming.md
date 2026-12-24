@@ -1,6 +1,6 @@
 # LAN streaming validation
 
-Status of [spec 006](../specs/006-lan-streaming.md). Automated checks and the first hardware session ran on 2026-12-21. Pairing and wired 1440p60 streaming work between the real Mac and PC. The one-hour run on 2026-12-23 passed its functional checks. Milestone 4 was accepted that day with one [follow-up](#follow-up) on client memory. A [colour fault](#dark-tones-are-too-light) found in this session is fixed.
+Status of [spec 006](../specs/006-lan-streaming.md). Automated checks and the first hardware session ran on 2026-12-21. Pairing and wired 1440p60 streaming work between the real Mac and PC. The one-hour run on 2026-12-23 passed its functional checks. Milestone 4 was accepted that day with one [follow-up](#follow-up) on client memory, which was settled a day later. A [colour fault](#dark-tones-are-too-light) found in the first session is fixed. Results for Milestone 5 are in [display switching](display-switching.md).
 
 ## Automated results
 
@@ -170,7 +170,9 @@ While typing, the same comparison gave a client working set of 92.1, 93.0 and 93
 
 #### Follow-up
 
-The [test guide](../TESTING.md#latency-and-soak-test) keeps acceptance pending while a trend is unexplained. On 2026-12-23 the user accepted Milestone 4 as a deliberate exception, because every functional check passed and the rise is about 1.5 MiB per hour. The question stays open. It moves to the final test of Milestone 5, a run of several hours at 1440p with the monitor switched to another device. If memory keeps rising instead of levelling off, find the cause.
+The [test guide](../TESTING.md#latency-and-soak-test) keeps acceptance pending while a trend is unexplained. On 2026-12-23 the user accepted Milestone 4 as a deliberate exception, because every functional check passed and the rise is about 1.5 MiB per hour. The question moved to the final test of Milestone 5.
+
+**Settled on 2026-12-24.** In the [three-hour run](display-switching.md#three-hour-run) client memory rose by about 3 MiB in the first 90 minutes and then stayed level for the remaining 90. The rise measured here fits the same early settling. A continuing leak would have kept adding to it.
 
 ### Sharpness
 
@@ -260,123 +262,6 @@ The Mac's own sRGB recording shows the same error, and the PC screenshot taken w
 RMS error over the flat icon areas fell from 10.5 to 2.3 steps. Across the whole screen, average tones at every brightness were within 3 steps of the Mac, always on the dark side. The cause of that small offset is not known. Coloured edges are softer than on the Mac, as expected with 4:2:0 chroma.
 
 The PC used custom Nvidia desktop colours in every colour test. These normally apply after a screenshot is taken, so they should not affect the values here.
-
-### Switching the monitor to another device
-
-The Mac shares its Dell with a games console through an HDMI switch. On 2026-12-23 the switch was set to the console while the Mac streamed at 60 fps.
-
-- **The switch disconnects the Mac's display.** The macOS log shows the 2560 × 1440 Dell removed and a new display added at the same moment. In an earlier attempt that replacement was listed at 1920 × 1080. Switching back restored the Dell.
-- **The session ended as designed.** The host sent 59–60 fps until the switch, reported "Failed to find any displays or windows to capture" and kept listening. The client has to be started again.
-- **Reconnecting on the stand-in display failed.** Two client starts ended with "no displays found", although the macOS log shows ScreenCaptureKit offering a 1920 × 1080 display both times. The running host got no display mode for it from CoreGraphics and skipped it, most likely because its view of the displays dated from before the switch. The host now falls back to the size that ScreenCaptureKit reports. The fallback gave the right size when forced on the Dell. In a retest with the switch, the client reconnected on the PS5 input and the Mac was usable through the stream. The picture was blurry, as expected from 1080p scaled to 1440p with `--integer-scale=false`. Moving the mouse also left a ghosting trail on some moving parts. Without that option, at 1080p pixel for pixel, the picture was sharper and the ghosting seemed to subside. This points to the scaling on the PC, but the exact cause is not confirmed.
-- **An earlier attempt is not valid.** The picture froze about 5 s before the switch, while `freeair-host --list-displays` was being run every 1.6 s for monitoring. Each run interrupted the streaming host's connection to macOS screen capture.
-- **Open problem.** In that attempt capture stopped without an error, so the host stayed connected at 0 fps and the viewer kept a frozen picture. Do not list displays while streaming until this is fixed.
-
-#### Can the stand-in run at 1440p?
-
-On 2026-12-23, a read-only probe on the M4 Mac mini running macOS 27.3.1 (26C91) queried the main display in fresh processes on each input. Each sample had one online display. The measurements describe the Mac desktop, independent of the PS5 video signal.
-
-| HDMI input | Mac display ID | Current pixels at 60 Hz | Standard modes | Expanded modes | Private modes |
-|---|---:|---|---:|---:|---:|
-| PS5 | 8 | 1920 × 1080 | 1 | 1 | 1 |
-| Mac (Dell U2717D) | 1 | 2560 × 1440 | 31 | 56 | 68 |
-| PS5 again | 9 | 1920 × 1080 | 1 | 1 | 1 |
-
-The probe called `CGDisplayCopyAllDisplayModes` with default options and again with `kCGDisplayShowDuplicateLowResolutionModes` enabled. It also checked the private CGS mode list used by [displayplacer](https://github.com/jakehilborn/displayplacer/blob/master/src/Header.h). Both stand-ins offered only 1920 × 1080. Selecting an existing mode cannot deliver native 1440p on this setup. No mode was changed.
-
-The viewer disconnected when switching back to the Mac. A separate long-running probe registered a CoreGraphics reconfiguration callback but logged neither transition during the test. The cause is unknown. The table relies on fresh processes. The probe did not measure capture rate or test a custom virtual display.
-
-#### Changing the stand-in's initial size
-
-On the same build, read-only inspection of SkyLight with `dyld_info` showed that `CAWSManager::select_display_set` reads two integer preferences when the set of enabled online displays is empty. It passes the resulting dimensions to a single mode for `CAVirtualDisplay::make_display`. The vendor and model (`0x756e6b6e`, `0x76697274`) match both stand-ins above. The similarly named `virtualDisplayWidth` and `virtualDisplayHeight` fields belong to the AirPlay path.
-
-| WindowServer preference | Default | Allowed range | Trial |
-|---|---:|---:|---:|
-| `DefaultVFBWide` | 1920 | 1024–4096 | 2560 |
-| `DefaultVFBHigh` | 1080 | 768–2160 | 1440 |
-
-`WSIntegerPreferenceForKey` checks session user preferences before server preferences. These keys are undocumented and may change across OS builds. The experiment used the current user's host-specific `com.apple.windowserver.displays` domain. Both keys were absent before the test. Preserve any existing values before repeating it.
-
-```sh
-defaults -currentHost write com.apple.windowserver.displays DefaultVFBWide -int 2560
-defaults -currentHost write com.apple.windowserver.displays DefaultVFBHigh -int 1440
-```
-
-**Live switch result on 2026-12-23.** Both integers read back correctly before and after switching. Fresh CoreGraphics processes reported one online display at each step, all at 60 Hz.
-
-| Step | Display ID | Physical pixels |
-|---|---:|---:|
-| Existing stand-in after writing preferences | 9 | 1920 × 1080 |
-| Switch to the Mac (Dell) | 1 | 2560 × 1440 |
-| Switch back to PS5 (new stand-in) | 10 | 1920 × 1080 |
-
-**Restart result on 2026-12-23.** The Mac restarted with the Dell connected. WindowServer started at 18:35:45 PST (PID 436, previously 433). Both keys survived in the user's ByHost file and read back correctly before and after switching. With the PC off and no stream, CoreGraphics reported the Dell (ID 2) at 2560 × 1440 at 60 Hz. After switching to the PS5, two fresh processes three seconds apart saw the stand-in (ID 4, same vendor and model as above) at 1920 × 1080 at 60 Hz in both logical and physical dimensions.
-
-The user-level override was ineffective even after a restart. A stale pre-restart WindowServer process cannot explain this result. Reading the keys back does not establish that WindowServer loaded them into its session preferences. No system-wide override was tested. Even if the size changes, FreeAir still needs to handle loss of its capture source.
-
-After the restart test we removed only the two trial keys and verified that both were absent again.
-
-```sh
-defaults -currentHost delete com.apple.windowserver.displays DefaultVFBWide
-defaults -currentHost delete com.apple.windowserver.displays DefaultVFBHigh
-```
-
-#### System-wide stand-in trial
-
-On build 26C91, SkyLight's `CGSGetPerUserPerMachineKeys` lists only `DisplaySets`, `account` and `last_mode`. This explains why writing the two sizing keys in the user's ByHost domain may have had no effect. The server preference loader requests the whole domain.
-
-On 2026-12-23 we backed up `/Library/Preferences/com.apple.windowserver.displays.plist` and used administrator authorization to set `DefaultVFBWide` to 2560 and `DefaultVFBHigh` to 1440 in that domain. Both keys were originally absent. The file passed validation and all other preference values matched the initial backup. The file group changed from `admin` to `wheel` with owner `root` and mode 0644 unchanged.
-
-**Passed on 2026-12-23 after restart.** WindowServer started at 18:54:33 PST (PID 440). Both system-wide keys survived and the file group returned to `admin` with mode 0644. The Dell (ID 2, vendor/model `10ac/40eb`) reported 2560 × 1440 at 60 Hz. Switching to the PS5 replaced it with the built-in stand-in (ID 4, `756e6b6e/76697274`). Two fresh CoreGraphics processes three seconds apart reported 2560 × 1440 in both logical and physical dimensions at 60 Hz. Both preference values remained set.
-
-Switching back to the Mac restored the Dell (ID 2, `10ac/40eb`) at 2560 × 1440 logical and physical pixels, 60 Hz. The user confirmed that VS Code was maximized before the switch and remained maximized on return.
-
-**Live stream on 2026-12-23.** Switching from the Dell (ID 2) to the PS5 replaced the capture source with stand-in ID 5. Both reported 2560 × 1440 at 60 Hz. The Windows stream disconnected. The same host process kept listening on UDP 5000. After manually reconnecting with `--fullscreen`, the user confirmed a 2560 × 1440 picture filling the Windows screen without black borders.
-
-With the HDMI switch still on the PS5, the user saw no ghosting during mouse movement or scrolling and reported that YouTube playback looked good. The stand-in showed a different wallpaper from the Dell. These were visual observations.
-
-On the return switch, CoreGraphics reported the Dell (ID 2) at 2560 × 1440 logical and physical pixels at 60 Hz. The original host process (PID 3941) still held UDP port 5000. The user confirmed that the Windows client disconnected again.
-
-On this Mac and OS build the built-in stand-in provides native 1440p without a FreeAir-managed display. Keeping the same resolution did not preserve the session across the display ID change. Delivered frame rate, the size and position of non-maximized windows and memory use remain unverified. The keys are undocumented and affect all users. The successful trial included a restart. Whether it is required is unknown.
-
-The trial settings remain enabled. To restore the original absence of these keys, use administrator privileges to remove just the two entries, preserve subsequent display changes and verify the stand-in after restart.
-
-```sh
-sudo defaults delete /Library/Preferences/com.apple.windowserver.displays DefaultVFBWide
-sudo defaults delete /Library/Preferences/com.apple.windowserver.displays DefaultVFBHigh
-```
-
-#### Stop code and lock detection
-
-On 2026-12-23 the [display-switch probe](../../tools/capture-probe/display-switch.m) captured the main display with the host's settings through four switches. This was work step 1 of [spec 007](../specs/007-display-switch.md). Times start at the stop callback and leave out the HDMI switch itself, the network and the client.
-
-| Switch | Screen | Stop code | New main display listed | First picture |
-| --- | --- | ---: | ---: | ---: |
-| Mac to PS5 | Unlocked | -3815 | 44 ms | 85 ms |
-| PS5 to Mac | Unlocked | -3815 | 105 ms | 155 ms |
-| Mac to PS5 | Locked | -3815 | 36 ms | 77 ms |
-| PS5 to Mac | Locked | -3815 | 97 ms | 146 ms |
-
-- **One code for every switch.** It is `SCStreamErrorNoCaptureSource` in `SCStreamErrorDomain`. The first ScreenCaptureKit lookup after each stop no longer listed the lost display.
-- **CoreGraphics cannot confirm the loss.** In the same process, `CGDisplayIsOnline` still reported the lost display as online every time.
-- **A locked screen can be detected.** `CGSSessionScreenIsLocked` was absent while unlocked and 1 while locked. `IOConsoleLocked` was 0 and 1. Both changed within the same 100 ms sample and were right at every stop. Neither key is documented.
-- **Display sleep did not disturb either check.** The Mac's display turned off for 19 seconds while it was locked on the PS5 input. Capture did not stop and both keys still reported the lock. The power log shows no system sleep.
-
-#### Display-switch recovery
-
-First run of [spec 007](../specs/007-display-switch.md) on the real HDMI switch, on 2026-12-23, with the Mac streaming to the PC at 1440p60 and the 1440p stand-in enabled. The client was the unchanged Milestone 4 build. Times run from the loss until the replacement IDR was ready on the Mac.
-
-| Switch | Screen | Result |
-| --- | --- | --- |
-| Mac to PS5 | Unlocked | Resumed after 164 ms |
-| PS5 to Mac | Unlocked | Resumed after 258 ms |
-| Mac to PS5 | Unlocked | Resumed after 165 ms |
-| PS5 to Mac, about 6 s later | Unlocked | Resumed after 254 ms |
-| Mac to PS5 | Locked | Session ended, and the host kept listening |
-
-- **One session covered all four recoveries.** The client presented pictures after each one and stayed near 60 fps in motion. Neither side dropped a picture in 3,691 sent.
-- **On the PC** the user saw a brief hitch of about a second or less at each recovery, with no black flash, wrong colours or change in the window's size or position. This was judged by eye. The target is 2 seconds.
-- **The [end-to-end test](../TESTING.md#milestone-5-display-switching-cmdhost--internalcapture) passed** the same evening, including a simulated change to 1080p and back.
-- **Still open:** client memory, the long session, two switches in immediate succession, starting on the other input, the 1080p stand-in and window positions.
 
 ### Setup problems
 

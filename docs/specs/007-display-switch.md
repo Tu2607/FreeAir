@@ -1,10 +1,10 @@
 # 007: Display-switch recovery
 
-Status: approved on 2026-12-23. Implemented, with the automated tests passing. A [first run on the real HDMI switch](../research/lan-streaming.md#display-switch-recovery) passed. The remaining hardware checks are pending. Part of Milestone 5, followed by [008](008-stand-in-resolution.md).
+Status: approved on 2026-12-23. Implemented. The automated tests and all [hardware checks](../research/display-switching.md) have passed. Part of Milestone 5, followed by [008](008-stand-in-resolution.md).
 
 ## Objective
 
-When the Mac's main display is disconnected or restored, the stream continues by itself in the same client. The [display switch results](../research/lan-streaming.md#switching-the-monitor-to-another-device) describe the problem.
+When the Mac's main display is disconnected or restored, the stream continues by itself in the same client. The [display switch results](../research/display-switching.md#before-the-change) describe the problem.
 
 ## Scope
 
