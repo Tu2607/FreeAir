@@ -38,6 +38,9 @@ func TestParseModes(t *testing.T) {
 		"--forget":                         {mode: modeForget, capture: native},
 		"--dump-h265 a.h265 --duration 5s": {mode: modeDump, dump: "a.h265", duration: 5 * time.Second, capture: native},
 		"--list-displays":                  {mode: modeList, capture: native},
+		"--stand-in-resolution status":     {mode: modeStandIn, standIn: "status", capture: native},
+		"--stand-in-resolution 1440p":      {mode: modeStandIn, standIn: "1440p", capture: native},
+		"--stand-in-resolution reset":      {mode: modeStandIn, standIn: "reset", capture: native},
 	} {
 		if got, err := parseArgs(args); err != nil || got != want {
 			t.Errorf("%s:\n got %+v, %v\nwant %+v", args, got, err, want)
@@ -48,14 +51,24 @@ func TestParseModes(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	const listen = "--listen 192.168.1.50:50000 "
 	for args, want := range map[string]string{
-		"":                                    "choose one of",
-		"--fps 30":                            "choose one of",
-		listen + "extra":                      "unexpected argument",
-		listen + "--forget":                   "cannot be combined",
-		listen + "--dump-h265 a":              "cannot be combined",
-		listen + "--list-displays":            "cannot be combined",
-		"--pair --forget":                     "cannot be combined",
-		"--dump-h265 a --list-displays":       "cannot be combined",
+		"":                                           "choose one of",
+		"--fps 30":                                   "choose one of",
+		listen + "extra":                             "unexpected argument",
+		listen + "--forget":                          "cannot be combined",
+		listen + "--dump-h265 a":                     "cannot be combined",
+		listen + "--list-displays":                   "cannot be combined",
+		"--pair --forget":                            "cannot be combined",
+		"--dump-h265 a --list-displays":              "cannot be combined",
+		"--stand-in-resolution":                      "needs an argument",
+		"--stand-in-resolution 1080p":                "must be status, 1440p or reset",
+		"--stand-in-resolution nope":                 "must be status, 1440p or reset",
+		"--stand-in-resolution status --verbose":     "cannot be used with",
+		"--stand-in-resolution status --display 0":   "cannot be used with",
+		"--stand-in-resolution status --duration 1s": "cannot be used with",
+		"--stand-in-resolution status --listen 192.168.1.50:50000": "cannot be combined",
+		"--stand-in-resolution status --forget":                    "cannot be combined",
+		"--stand-in-resolution=":                                   "must be status, 1440p or reset",
+		"--stand-in-resolution status --stand-in-resolution reset": "may only be specified once",
 		"--pair":                              "--listen needs",
 		listen + "--pair --fps 30":            "--fps cannot be used with --pair",
 		listen + "--duration 5s":              "--duration cannot be used with --listen",
@@ -82,6 +95,40 @@ func TestParseRejects(t *testing.T) {
 		if _, err := parseArgs(args); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error %v, want %q", args, err, want)
 		}
+	}
+}
+
+func TestStandInDispatchIsolation(t *testing.T) {
+	called := 0
+	runner := func(command string, _ io.Reader, _ io.Writer) error {
+		called++
+		if command != "status" {
+			t.Fatalf("stand-in command = %q", command)
+		}
+		return nil
+	}
+
+	o, err := parseArgs("--stand-in-resolution status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithStandIn(o, runner); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 {
+		t.Fatalf("stand-in runner called %d times", called)
+	}
+
+	useTempConfig(t)
+	o, err = parseArgs("--listen 192.168.1.50:50000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithStandIn(o, runner); err == nil || !strings.Contains(err.Error(), "--pair first") {
+		t.Fatalf("stream without pairing: %v", err)
+	}
+	if called != 1 {
+		t.Fatalf("stream invoked stand-in runner; calls = %d", called)
 	}
 }
 

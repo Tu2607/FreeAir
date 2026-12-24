@@ -104,6 +104,28 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
 - The default tests do not cover the macOS error codes and lock keys in `capture_darwin.m`. After each macOS update, switch the display once while the Mac is unlocked and once while it is locked. The stream must continue the first time and end the second time.
 - **Verification (Mac → Windows over LAN):** run the [hardware checks](specs/007-display-switch.md#hardware-checks) together with those of [spec 008](specs/008-stand-in-resolution.md).
 
+#### Stand-in resolution checks
+
+Use a Mac host build containing both [007](specs/007-display-switch.md#hardware-checks) and [008](specs/008-stand-in-resolution.md#hardware-checks). Run the [stand-in command](ARCHITECTURE.md#stand-in-resolution) as a normal user. Coordinate restarts with the viewer and save open work first.
+
+1. Run `./freeair-host --stand-in-resolution status` on each HDMI input, including during a live stream. Confirm the viewer continues playing. Check the saved 1440p trial setting separately from the current display and verify that only the stand-in reports active. Also check status from a terminal without Screen Recording permission.
+2. With the monitor on the Mac, compare unrelated preferences immediately before and after each change using the function below. Keep the display configuration stable during each comparison. Confirm the warning locally and enter the administrator password only at the sudo prompt.
+3. Run `other_settings`, then `./freeair-host --stand-in-resolution reset`, then `other_settings` again. Require identical digests. Check that `status` shows no saved override. Restart, start streaming and switch away and back. Record the actual default size (previously 1920 × 1080) and verify the same session recovers both ways.
+4. Repeat the comparison with `./freeair-host --stand-in-resolution 1440p`. Verify the saved pair, restart and switch again. Require a 2560 × 1440 stand-in and run the remaining 007 checks. Verify that the command exits after each invocation and streaming never requests admin access.
+
+```sh
+other_settings() {
+    python3 - <<'PYTHON'
+import hashlib, plistlib
+with open("/Library/Preferences/com.apple.windowserver.displays.plist", "rb") as f:
+    settings = plistlib.load(f)
+for key in ("DefaultVFBWide", "DefaultVFBHigh"):
+    settings.pop(key, None)
+print(hashlib.sha256(plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)).hexdigest())
+PYTHON
+}
+```
+
 ## Latency and soak test
 
 1. On wired gigabit LAN, film the Mac and PC together showing the same changing counter. Record display refresh rates, camera frame rate, resolution, workload and sample count. Report median and p95 glass-to-glass delay. Target under 50 ms at 60 fps with the default one-frame delay. Test under 16 ms as a stretch goal only at `--buffer-frames 0`.

@@ -1,6 +1,6 @@
 # 008: Stand-in resolution
 
-Status: approved on 2026-12-23. Not implemented yet. Part of Milestone 5, after [007](007-display-switch.md).
+Status: approved on 2026-12-23. Implemented, pending [joint hardware checks](../TESTING.md#stand-in-resolution-checks). Part of Milestone 5, after [007](007-display-switch.md).
 
 ## Objective
 

@@ -18,6 +18,7 @@ import (
 
 	"freeair/internal/capture"
 	"freeair/internal/pairing"
+	"freeair/internal/standin"
 )
 
 func main() {
@@ -33,21 +34,23 @@ func main() {
 
 // Each mode is named after the flag that selects it.
 const (
-	modeStream = "listen"
-	modePair   = "pair"
-	modeForget = "forget"
-	modeDump   = "dump-h265"
-	modeList   = "list-displays"
+	modeStream  = "listen"
+	modePair    = "pair"
+	modeForget  = "forget"
+	modeDump    = "dump-h265"
+	modeList    = "list-displays"
+	modeStandIn = "stand-in-resolution"
 )
 
 // modeFlags lists the other flags that each mode accepts. --list-displays
 // ignores the recording flags.
 var modeFlags = map[string][]string{
-	modeStream: {"display", "resolution", "fps", "bitrate", "verbose"},
-	modePair:   {"listen", "verbose"},
-	modeForget: nil,
-	modeDump:   {"display", "resolution", "fps", "bitrate", "duration"},
-	modeList:   {"display", "resolution", "fps", "bitrate", "duration"},
+	modeStream:  {"display", "resolution", "fps", "bitrate", "verbose"},
+	modePair:    {"listen", "verbose"},
+	modeForget:  nil,
+	modeDump:    {"display", "resolution", "fps", "bitrate", "duration"},
+	modeList:    {"display", "resolution", "fps", "bitrate", "duration"},
+	modeStandIn: nil,
 }
 
 type options struct {
@@ -58,6 +61,7 @@ type options struct {
 	verbose  bool
 	capture  capture.Options
 	fpsSet   bool // --fps was given, so a viewer must ask for the same rate
+	standIn  string
 }
 
 func parse(fs *flag.FlagSet, args []string) (options, error) {
@@ -67,6 +71,18 @@ func parse(fs *flag.FlagSet, args []string) (options, error) {
 	forget := fs.Bool(modeForget, false, "remove the paired viewer and exit")
 	fs.StringVar(&o.dump, modeDump, "", "write a raw Annex-B HEVC recording to this new file")
 	list := fs.Bool(modeList, false, "list displays and exit")
+	fs.Func(modeStandIn, "show or change the system-wide stand-in display resolution: status, 1440p or reset", func(value string) error {
+		if o.standIn != "" {
+			return errors.New("--stand-in-resolution may only be specified once")
+		}
+		switch value {
+		case "status", "1440p", "reset":
+			o.standIn = value
+			return nil
+		default:
+			return errors.New("--stand-in-resolution must be status, 1440p or reset")
+		}
+	})
 	fs.IntVar(&o.capture.Display, "display", 0, "display index from --list-displays; 0 is the main display")
 	resolution := fs.String("resolution", "native", "output size: native, 1080p or 720p")
 	fs.IntVar(&o.capture.FPS, "fps", 60, "capture frame rate, 1-60; streaming follows the viewer unless this is set")
@@ -95,9 +111,12 @@ func parse(fs *flag.FlagSet, args []string) (options, error) {
 	if *list {
 		modes = append(modes, modeList)
 	}
+	if o.standIn != "" {
+		modes = append(modes, modeStandIn)
+	}
 	switch len(modes) {
 	case 0:
-		return o, errors.New("choose one of --listen, --forget, --dump-h265 or --list-displays")
+		return o, errors.New("choose one of --listen, --forget, --dump-h265, --list-displays or --stand-in-resolution")
 	case 1:
 		o.mode = modes[0]
 	default:
@@ -156,6 +175,10 @@ func parseListen(s string) (netip.AddrPort, error) {
 }
 
 func run(o options) error {
+	return runWithStandIn(o, standin.Run)
+}
+
+func runWithStandIn(o options, runStandIn func(string, io.Reader, io.Writer) error) error {
 	switch o.mode {
 	case modeStream:
 		return stream(o)
@@ -165,6 +188,8 @@ func run(o options) error {
 		return forget(os.Stdout)
 	case modeList:
 		return listDisplays(os.Stdout)
+	case modeStandIn:
+		return runStandIn(o.standIn, os.Stdin, os.Stdout)
 	default:
 		return dump(o)
 	}

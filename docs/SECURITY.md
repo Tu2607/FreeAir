@@ -17,7 +17,7 @@ Enrollment is the only mode that may inspect an unknown peer certificate. Requir
 ## Shared requirements
 
 - Default to private networks. Require the host to authorize the viewer before streaming and the client to verify the host before presenting video.
-- Run normally without administrator privileges. Obtain consent before changing firewall rules. Never request router port forwarding.
+- Run FreeAir without administrator privileges. Only the optional [stand-in setting](ARCHITECTURE.md#stand-in-resolution) uses an elevated system command after local confirmation. Obtain consent before changing firewall rules. Never request router port forwarding.
 - Stream only the display that the host selected. When it is disconnected, continue only on the [new main display](ARCHITECTURE.md#display-changes), and never if the Mac is locked or its lock state is unknown.
 - Validate protocol state, lengths and boundaries before allocating or decoding. Bound concurrent work, queues, timeouts and memory use.
 - Use established cryptographic libraries. Keep credentials, session keys and captured media out of logs and fixtures.

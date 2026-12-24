@@ -57,11 +57,20 @@ freeair-host --listen 192.168.1.50:50000 [--display 0] [--resolution native|1080
 freeair-host --dump-h265 test.h265 [--display 0] [--resolution native|1080p|720p] \
              [--fps 60] [--bitrate 100] [--duration 5s]
 freeair-host --list-displays
+freeair-host --stand-in-resolution status|1440p|reset
 ```
 
 While streaming, the viewer chooses the frame rate unless `--fps` is given, in which case a viewer asking for another rate is refused. `--bitrate` is a ceiling that a viewer may lower.
 
 `--dump-h265` creates a new owner-only file and never overwrites one. `--fps` accepts 1–60 and `--bitrate` 1–200 Mbps. The recording duration starts when the recorder receives the first encoded frame and includes idle time. `--duration 0` records until Ctrl-C. Statistics print once a second.
+
+#### Stand-in resolution
+
+When the monitor disconnects, macOS can supply a stand-in display. Run `--stand-in-resolution` alone as your normal user. Start with `status` to see the saved setting and current main display separately. To request 2560 × 1440, choose `1440p`. To undo it, choose `reset` and let macOS choose the size. After a change, restart the Mac yourself and check `status` with the monitor disconnected. The [trial](research/lan-streaming.md#system-wide-stand-in-trial) included a restart. Whether it is necessary is unknown.
+
+The two WindowServer preferences are undocumented, affect every user and may stop working after an OS update. The host recognizes only two absent keys or the integer pair `DefaultVFBWide=2560` and `DefaultVFBHigh=1440`. After local confirmation, only `/usr/bin/defaults` runs through `/usr/bin/sudo`. Each key changes separately. The command checks the result and attempts to restore the first key if the second change fails. Avoid concurrent edits. If interrupted, check `status` before proceeding.
+
+This command works offline without pairing, Keychain access or Screen Recording permission. It uses the main display's vendor and model to identify the stand-in. Streaming never reads or changes these settings.
 
 ### Client (`freeair-client`)
 ```text
@@ -247,7 +256,7 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 ### Permissions and failures
 
 - Screen Recording permission belongs to the terminal app that runs the host. Without it the host asks macOS to prompt and exits with instructions.
-- Before capture starts, the host reports a clear error when there is no display (a headless Mac needs a display or an HDMI dummy plug), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
+- Before capture starts, the host reports a clear error when there is no display (check for a [stand-in display](#stand-in-resolution) or attach a monitor), no hardware HEVC encoder or an unsupported output size. It never falls back to software or another format.
 - After display and encoder setup, `StartContext` requests capture asynchronously. Its context bounds display lookup and encoder setup, though a native call that has already begun cannot be interrupted. `Next` reports a startup error if ScreenCaptureKit fails or no encoded frame arrives within 10 seconds. Callers must close the capturer even during startup. If startup succeeds after shutdown, the completion handler stops the stream.
 - If capture stops because of a display change, sleep, lock or lost permission, recording stops with an error. A streaming host moves to the new main display if the [rules below](#display-changes) allow it. Otherwise it ends the session, releases capture and keeps listening.
 
@@ -322,6 +331,7 @@ freeair/
 │       ├── frame_test.go           # Unit tests for serialization, bounds, fuzzing
 │       └── control.go              # Length-prefixed JSON control message types & stream codec
 ├── internal/
+│   ├── standin/                    # Standalone macOS display settings command
 │   ├── credstore/                  # Keychain and DPAPI identities, atomic peer pin files
 │   ├── pairing/                    # Terminal approval prompt
 │   ├── capture/
