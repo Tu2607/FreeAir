@@ -18,6 +18,18 @@ The first rewrite occurred about 30 seconds after reset and the second about 235
 
 We launched a fresh `freeair-host --stand-in-resolution status` process every 250 ms and read the system display preferences file before and after each invocation. Display times mark the start of the first sample reporting that display. The longest gap between samples was 434 ms. Reset and rewrite times come from file modification timestamps. The [digest of all other preferences](../TESTING.md#stand-in-resolution-checks) stayed the same across all three trials. A final `defaults read` confirmed both 1440p values.
 
-## What remains to verify
+## Reset followed by restart and live HDMI switching
 
-An immediate readback confirms the saved values at that moment. It cannot establish which size the next stand-in will use or whether the change will persist. Follow the [restart sequence](../ARCHITECTURE.md#stand-in-resolution) before switching HDMI. The earlier 1440p trial succeeded after a restart. Whether restarting preserves a reset and whether it is necessary in both directions remain open for the [joint 007 and 008 checks](../TESTING.md#stand-in-resolution-checks).
+**Passed on 2026-12-23 with the integrated 007 and 008 host at `30c84ff`.** We verified both keys were absent at 21:57:27 PST and restarted at 21:58:38 with the Dell connected. Both keys were still absent after startup. The digest of other preferences matched before reset, immediately after reset and after startup.
+
+The same Windows client stayed connected throughout the wired session. The viewer confirmed both resolution changes. Times below are the first observations from `status`. Recovery times come from the host log and exclude Windows presentation latency.
+
+| Time (PST) | Main display | Resolution at 60 Hz | Host recovery |
+| --- | --- | --- | --- |
+| 22:04:25 | Dell U2717D (ID 3) | 2560 × 1440 | Initial stream |
+| 22:04:33 | Stand-in (ID 4) | 1920 × 1080 | 139 ms |
+| 22:05:24 | Dell U2717D (ID 3) | 2560 × 1440 | 221 ms |
+
+Repeated `status` checks during streaming caused no observed interruption. Host and client reported zero drops through frame 830. Both keys remained absent 15 seconds after the Dell returned. The digest of other preferences differed between the post-boot and post-switch checks. We did not identify which values changed or why.
+
+The [restart sequence](../ARCHITECTURE.md#stand-in-resolution) preserved the reset on this Mac. These results support the cached configuration hypothesis without identifying the writer or proving that a restart is the only way to apply changes. The [joint checks](../TESTING.md#stand-in-resolution-checks) still need the reverse test with the FreeAir `1440p` command and the remaining 007 hardware checks.
