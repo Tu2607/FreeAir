@@ -271,6 +271,80 @@ The Mac shares its Dell with a games console through an HDMI switch. On 2026-12-
 - **An earlier attempt is not valid.** The picture froze about 5 s before the switch, while `freeair-host --list-displays` was being run every 1.6 s for monitoring. Each run interrupted the streaming host's connection to macOS screen capture.
 - **Open problem.** In that attempt capture stopped without an error, so the host stayed connected at 0 fps and the viewer kept a frozen picture. Do not list displays while streaming until this is fixed.
 
+#### Can the stand-in run at 1440p?
+
+On 2026-12-23, a read-only probe on the M4 Mac mini running macOS 27.3.1 (26C91) queried the main display in fresh processes on each input. Each sample had one online display. The measurements describe the Mac desktop, independent of the PS5 video signal.
+
+| HDMI input | Mac display ID | Current pixels at 60 Hz | Standard modes | Expanded modes | Private modes |
+|---|---:|---|---:|---:|---:|
+| PS5 | 8 | 1920 × 1080 | 1 | 1 | 1 |
+| Mac (Dell U2717D) | 1 | 2560 × 1440 | 31 | 56 | 68 |
+| PS5 again | 9 | 1920 × 1080 | 1 | 1 | 1 |
+
+The probe called `CGDisplayCopyAllDisplayModes` with default options and again with `kCGDisplayShowDuplicateLowResolutionModes` enabled. It also checked the private CGS mode list used by [displayplacer](https://github.com/jakehilborn/displayplacer/blob/master/src/Header.h). Both stand-ins offered only 1920 × 1080. Selecting an existing mode cannot deliver native 1440p on this setup. No mode was changed.
+
+The viewer disconnected when switching back to the Mac. A separate long-running probe registered a CoreGraphics reconfiguration callback but logged neither transition during the test. The cause is unknown. The table relies on fresh processes. The probe did not measure capture rate or test a custom virtual display.
+
+#### Changing the stand-in's initial size
+
+On the same build, read-only inspection of SkyLight with `dyld_info` showed that `CAWSManager::select_display_set` reads two integer preferences when the set of enabled online displays is empty. It passes the resulting dimensions to a single mode for `CAVirtualDisplay::make_display`. The vendor and model (`0x756e6b6e`, `0x76697274`) match both stand-ins above. The similarly named `virtualDisplayWidth` and `virtualDisplayHeight` fields belong to the AirPlay path.
+
+| WindowServer preference | Default | Allowed range | Trial |
+|---|---:|---:|---:|
+| `DefaultVFBWide` | 1920 | 1024–4096 | 2560 |
+| `DefaultVFBHigh` | 1080 | 768–2160 | 1440 |
+
+`WSIntegerPreferenceForKey` checks session user preferences before server preferences. These keys are undocumented and may change across OS builds. The experiment used the current user's host-specific `com.apple.windowserver.displays` domain. Both keys were absent before the test. Preserve any existing values before repeating it.
+
+```sh
+defaults -currentHost write com.apple.windowserver.displays DefaultVFBWide -int 2560
+defaults -currentHost write com.apple.windowserver.displays DefaultVFBHigh -int 1440
+```
+
+**Live switch result on 2026-12-23.** Both integers read back correctly before and after switching. Fresh CoreGraphics processes reported one online display at each step, all at 60 Hz.
+
+| Step | Display ID | Physical pixels |
+|---|---:|---:|
+| Existing stand-in after writing preferences | 9 | 1920 × 1080 |
+| Switch to the Mac (Dell) | 1 | 2560 × 1440 |
+| Switch back to PS5 (new stand-in) | 10 | 1920 × 1080 |
+
+**Restart result on 2026-12-23.** The Mac restarted with the Dell connected. WindowServer started at 18:35:45 PST (PID 436, previously 433). Both keys survived in the user's ByHost file and read back correctly before and after switching. With the PC off and no stream, CoreGraphics reported the Dell (ID 2) at 2560 × 1440 at 60 Hz. After switching to the PS5, two fresh processes three seconds apart saw the stand-in (ID 4, same vendor and model as above) at 1920 × 1080 at 60 Hz in both logical and physical dimensions.
+
+The user-level override was ineffective even after a restart. A stale pre-restart WindowServer process cannot explain this result. Reading the keys back does not establish that WindowServer loaded them into its session preferences. No system-wide override was tested. Even if the size changes, FreeAir still needs to handle loss of its capture source.
+
+After the restart test we removed only the two trial keys and verified that both were absent again.
+
+```sh
+defaults -currentHost delete com.apple.windowserver.displays DefaultVFBWide
+defaults -currentHost delete com.apple.windowserver.displays DefaultVFBHigh
+```
+
+#### System-wide stand-in trial
+
+On build 26C91, SkyLight's `CGSGetPerUserPerMachineKeys` lists only `DisplaySets`, `account` and `last_mode`. This explains why writing the two sizing keys in the user's ByHost domain may have had no effect. The server preference loader requests the whole domain.
+
+On 2026-12-23 we backed up `/Library/Preferences/com.apple.windowserver.displays.plist` and used administrator authorization to set `DefaultVFBWide` to 2560 and `DefaultVFBHigh` to 1440 in that domain. Both keys were originally absent. The file passed validation and all other preference values matched the initial backup. The file group changed from `admin` to `wheel` with owner `root` and mode 0644 unchanged.
+
+**Passed on 2026-12-23 after restart.** WindowServer started at 18:54:33 PST (PID 440). Both system-wide keys survived and the file group returned to `admin` with mode 0644. The Dell (ID 2, vendor/model `10ac/40eb`) reported 2560 × 1440 at 60 Hz. Switching to the PS5 replaced it with the built-in stand-in (ID 4, `756e6b6e/76697274`). Two fresh CoreGraphics processes three seconds apart reported 2560 × 1440 in both logical and physical dimensions at 60 Hz. Both preference values remained set.
+
+Switching back to the Mac restored the Dell (ID 2, `10ac/40eb`) at 2560 × 1440 logical and physical pixels, 60 Hz. The user confirmed that VS Code was maximized before the switch and remained maximized on return.
+
+**Live stream on 2026-12-23.** Switching from the Dell (ID 2) to the PS5 replaced the capture source with stand-in ID 5. Both reported 2560 × 1440 at 60 Hz. The Windows stream disconnected. The same host process kept listening on UDP 5000. After manually reconnecting with `--fullscreen`, the user confirmed a 2560 × 1440 picture filling the Windows screen without black borders.
+
+With the HDMI switch still on the PS5, the user saw no ghosting during mouse movement or scrolling and reported that YouTube playback looked good. The stand-in showed a different wallpaper from the Dell. These were visual observations.
+
+On the return switch, CoreGraphics reported the Dell (ID 2) at 2560 × 1440 logical and physical pixels at 60 Hz. The original host process (PID 3941) still held UDP port 5000. The user confirmed that the Windows client disconnected again.
+
+On this Mac and OS build the built-in stand-in provides native 1440p without a FreeAir-managed display. Keeping the same resolution did not preserve the session across the display ID change. Delivered frame rate, the size and position of non-maximized windows and memory use remain unverified. The keys are undocumented and affect all users. The successful trial included a restart. Whether it is required is unknown.
+
+The trial settings remain enabled. To restore the original absence of these keys, use administrator privileges to remove just the two entries, preserve subsequent display changes and verify the stand-in after restart.
+
+```sh
+sudo defaults delete /Library/Preferences/com.apple.windowserver.displays DefaultVFBWide
+sudo defaults delete /Library/Preferences/com.apple.windowserver.displays DefaultVFBHigh
+```
+
 ### Setup problems
 
 - **Leftover AirPlay folder.** The old receiver also used `%AppData%\FreeAir`, with ordinary inherited permissions. The new client refuses such a folder and never repairs it, so pairing stopped with "unsafe storage directory". Deleting the old folder fixed it. No administrator access is needed. The message should say what to do.

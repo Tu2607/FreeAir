@@ -6,6 +6,8 @@ The [architecture](../ARCHITECTURE.md) is the design reference. This directory h
 
 [005 — Reference memory](005-reference-memory.md) records the experiment and approved promotion amendment. [006 — End-to-end client and LAN streaming](006-lan-streaming.md) covers Milestone 4. It is implemented and was accepted after [hardware validation](../research/lan-streaming.md), with one open follow-up on client memory.
 
+Milestone 5 has two approved steps that are not implemented yet. [007 — Display-switch recovery](007-display-switch.md) keeps the stream running when the main display changes. [008 — Stand-in resolution](008-stand-in-resolution.md) adds an optional command for a 1440p stand-in display.
+
 ## Writing step specifications
 
 Use sequential names such as `001-quic-recovery-baseline.md`. Present the draft and path for approval before saving the agreed specification and starting implementation.

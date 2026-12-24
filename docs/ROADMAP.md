@@ -8,7 +8,7 @@ Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each 
 
 **Milestone 4 accepted on 2026-12-23 with one follow-up.** Pairing, credential storage, the streaming host and the Windows client follow [spec 006](specs/006-lan-streaming.md) and pass the automated checks on the Mac. Pairing and wired 1440p60 streaming then worked between a real Mac and PC on 2026-12-21, with no pictures dropped except while minimized. [Tone and colour errors](research/lan-streaming.md#dark-tones-are-too-light) found on the PC are fixed. Security, latency and recovery checks passed. The [one-hour run](research/lan-streaming.md#one-hour-soak) passed its functional checks. A small rise in client memory is unexplained and will be [followed up](research/lan-streaming.md#follow-up) in the final test of Milestone 5. Wi-Fi was not tested. See the [results](research/lan-streaming.md#hardware-checks).
 
-**Milestone 5 planned.** Keep streaming at 1440p when the Mac's monitor is [switched to another device](research/lan-streaming.md#switching-the-monitor-to-another-device). It needs an approved specification.
+**Milestone 5 planned.** Keep streaming at 1440p when the Mac's monitor is [switched to another device](research/lan-streaming.md#switching-the-monitor-to-another-device). The approved steps are [display-switch recovery](specs/007-display-switch.md), then the optional [stand-in resolution](specs/008-stand-in-resolution.md). Neither is implemented yet.
 
 | Milestone | Verification target |
 | --- | --- |
