@@ -16,6 +16,8 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 [macOS capture and encode probe](macos-capture-encode.md) records the step 003 hardware checks of ScreenCaptureKit and VideoToolbox, and the host verification results, including the reworded CPU criterion.
 
+[Stand-in resolution after reset](stand-in-resolution.md) records when the 1440p override returned during HDMI switching without a restart.
+
 ## Windows playback
 
 [Windows renderer verification](windows-renderer.md) records the Milestone 3 hardware results and [verification carried into Milestone 4](windows-renderer.md#milestone-3-closeout).

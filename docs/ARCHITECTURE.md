@@ -66,7 +66,9 @@ While streaming, the viewer chooses the frame rate unless `--fps` is given, in w
 
 #### Stand-in resolution
 
-When the monitor disconnects, macOS can supply a stand-in display. Run `--stand-in-resolution` alone as your normal user. Start with `status` to see the saved setting and current main display separately. To request 2560 × 1440, choose `1440p`. To undo it, choose `reset` and let macOS choose the size. After a change, restart the Mac yourself and check `status` with the monitor disconnected. The [trial](research/lan-streaming.md#system-wide-stand-in-trial) included a restart. Whether it is necessary is unknown.
+When the monitor disconnects, macOS can supply a stand-in display. Run `--stand-in-resolution` alone as your normal user. Start with `status` to see the saved setting and current main display separately. To request 2560 × 1440, choose `1440p`. To undo it, choose `reset` and let macOS choose the size.
+
+**Keep the monitor connected to the Mac and restart before switching HDMI.** After restart, check the saved setting with `status`, then switch away and check the stand-in's actual resolution. In [two tests without a restart](research/stand-in-resolution.md), the stand-in stayed at 1440p after `reset` and the deleted values returned shortly after the monitor reconnected. Reset persistence across a restart still needs verification.
 
 The two WindowServer preferences are undocumented, affect every user and may stop working after an OS update. The host recognizes only two absent keys or the integer pair `DefaultVFBWide=2560` and `DefaultVFBHigh=1440`. After local confirmation, only `/usr/bin/defaults` runs through `/usr/bin/sudo`. Each key changes separately. The command checks the result and attempts to restore the first key if the second change fails. Avoid concurrent edits. If interrupted, check `status` before proceeding.
 

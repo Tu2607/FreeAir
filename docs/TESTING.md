@@ -110,8 +110,10 @@ Use a Mac host build containing both [007](specs/007-display-switch.md#hardware-
 
 1. Run `./freeair-host --stand-in-resolution status` on each HDMI input, including during a live stream. Confirm the viewer continues playing. Check the saved 1440p trial setting separately from the current display and verify that only the stand-in reports active. Also check status from a terminal without Screen Recording permission.
 2. With the monitor on the Mac, compare unrelated preferences immediately before and after each change using the function below. Keep the display configuration stable during each comparison. Confirm the warning locally and enter the administrator password only at the sudo prompt.
-3. Run `other_settings`, then `./freeair-host --stand-in-resolution reset`, then `other_settings` again. Require identical digests. Check that `status` shows no saved override. Restart, start streaming and switch away and back. Record the actual default size (previously 1920 × 1080) and verify the same session recovers both ways.
-4. Repeat the comparison with `./freeair-host --stand-in-resolution 1440p`. Verify the saved pair, restart and switch again. Require a 2560 × 1440 stand-in and run the remaining 007 checks. Verify that the command exits after each invocation and streaming never requests admin access.
+3. Run `other_settings`, then `./freeair-host --stand-in-resolution reset`, then `other_settings` again. Require identical digests. Check that `status` shows no saved override. Restart with the monitor still connected to the Mac. Confirm the override is still absent before starting the stream. Switch away and back. Record the actual default size (previously 1920 × 1080) and verify the same session recovers both ways.
+4. Repeat the comparison with `./freeair-host --stand-in-resolution 1440p`. Verify the saved pair before and after restarting with the monitor connected, then switch away and back. Require a 2560 × 1440 stand-in and run the remaining 007 checks. Verify that the command exits after each invocation and streaming never requests admin access.
+
+For both changes, check `status` again after the monitor returns and at least 10 seconds later. Record any change in the saved values. In the [trials without a restart](research/stand-in-resolution.md), the override returned about 6–8 seconds after the Dell reappeared.
 
 ```sh
 other_settings() {
