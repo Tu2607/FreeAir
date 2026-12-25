@@ -15,6 +15,10 @@ FreeAir is a screen mirroring tool for coding and desktop work. A Mac host sends
 | Building and verifying each step | [Development](docs/DEVELOPMENT.md) · [Testing](docs/TESTING.md) |
 | Why the design changed | [Decisions](docs/decisions/README.md) · [Research](docs/research/README.md) |
 
+## License
+
+FreeAir is available under the [MIT License](LICENSE). FFmpeg and the Go libraries it uses keep their [own licenses](docs/DEVELOPMENT.md).
+
 ## AirPlay archive
 
 The `legacy/airplay` branch preserves the old Windows receiver, tests, build instructions and research. To inspect the pairing blocker without switching branches, run
