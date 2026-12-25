@@ -115,10 +115,12 @@ The same session continued through both switches and repeated `status` checks. A
 | --- | --- |
 | What runs as root? | `/bin/sh -c` with the fixed command, started by macOS's own `authtrampoline` |
 | Does root receive the caller's environment? | Yes. A marker variable arrived, so FreeAir starts `osascript` with an empty environment. |
-| Does macOS reuse the password? | No. A second request right after the first asked again. |
-| Is anything left running? | No |
+| Does macOS reuse the password? | No. A second request right after the first asked again, although the same `authtrampoline` process handled both. |
+| Is anything left running? | Nothing of FreeAir. `authtrampoline`, a root service of macOS that starts on demand, was still there an hour later. |
 | Are the values saved as integers? | Yes, judging by the file size, which is 66 bytes for integers and 70 for text |
 
 The new file could be read only by root, because `defaults` creates files that way in an ordinary folder. The real file already exists and every user can read it.
 
-Cancelling the prompt was not tried. FreeAir recognizes it by the error number -128, which a test checks against the real `osascript` without asking for rights.
+`authtrampoline` closed both connections within a second and then did nothing. Its launchd settings let macOS keep it until memory runs short. The trial script searched for it under an older name and wrongly reported that nothing was left.
+
+Cancelling was tried later, in the app. It showed "The password prompt was cancelled. Nothing was changed." and the saved values stayed the same. FreeAir recognizes a cancel by the error number -128, which a test checks against the real `osascript` without asking for rights.

@@ -131,7 +131,7 @@ PYTHON
 ### Milestone 6: Desktop Apps (`cmd/hostapp` + `cmd/clientapp`)
 - Implement [spec 009](specs/009-desktop-apps.md). Its automated tests run with `go test -race ./...`. The tests of the Windows launcher run only [on the PC](DEVELOPMENT.md#testing-on-a-pc-without-go).
 - One test reads the source and fails if anything besides the stand-in setting can ask for administrator rights.
-- **Verification (Mac → Windows over LAN):** build [both apps](DEVELOPMENT.md#building-the-desktop-apps) and run the [hardware checks](specs/009-desktop-apps.md#hardware-checks) from a standard user account.
+- **Verification (Mac → Windows over LAN):** build [both apps](DEVELOPMENT.md#building-the-desktop-apps) and run the [hardware checks](specs/009-desktop-apps.md#hardware-checks) from a standard user account. See the [results](research/desktop-apps.md).
 
 ## Latency and soak test
 

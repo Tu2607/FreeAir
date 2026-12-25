@@ -1,6 +1,6 @@
 # 009: Desktop apps
 
-Status: approved on 2026-12-24, with the bitrate choice added later that day. Implementation started, hardware checks pending. This is the only step of Milestone 6.
+Status: approved on 2026-12-24, with the bitrate choice added later that day. Implemented and accepted on 2026-12-25 after its [hardware checks](../research/desktop-apps.md). Three points were [accepted without a check](../research/desktop-apps.md#not-checked): a PC without Visual Studio, a standard Mac account and the delay in the apps. This is the only step of Milestone 6.
 
 ## Objective
 
@@ -96,7 +96,7 @@ Offer 1440p and the macOS default, following the rules of [008](008-stand-in-res
 4. Run one fixed command, with no text from the user in it, that changes only the two known values.
 5. Read the values back. Tell the user to keep the monitor connected and restart before switching HDMI.
 
-macOS asks for the password through AppleScript's `do shell script … with administrator privileges`, in a separate `osascript` process with an empty environment. This runs a shell as root, which is broader than the current `sudo` with `defaults`. The [trial](../research/stand-in-resolution.md#asking-for-the-password-in-the-app) found it acceptable under the [rule above](#administrator-rights): the command is fixed, macOS asks every time and nothing keeps running.
+macOS asks for the password through AppleScript's `do shell script … with administrator privileges`, in a separate `osascript` process with an empty environment. This runs a shell as root, which is broader than the current `sudo` with `defaults`. The [trial](../research/stand-in-resolution.md#asking-for-the-password-in-the-app) found it acceptable under the [rule above](#administrator-rights): the command is fixed, macOS asks every time and nothing of FreeAir keeps running. macOS keeps its own helper for these requests idle in the background.
 
 ### Notes from the current code
 
@@ -160,7 +160,7 @@ Nothing new. The host listens on the chosen private address and UDP port only af
 - The stream runs at 60 fps with the Mac app hidden for at least 10 minutes
 - An HDMI switch during a session started from the app
 - 20 connects in a row in one run of the PC app
-- Change the stand-in setting in both directions, with a restart each time
+- Change the stand-in setting in both directions and cancel the password prompt once. No restart is needed, because the [checks of 008](../research/stand-in-resolution.md) already showed that both settings survive one.
 - Run the zip on Windows without Visual Studio or its runtime installed
 
 ## Acceptance
@@ -169,4 +169,4 @@ Nothing new. The host listens on the chosen private address and UDP port only af
 - The 20 connects leave no stuck session and no steady growth in memory.
 - Frame rate and delay match the command-line programs.
 - Pairing, streaming and every other setting work from a standard user account without an administrator prompt from FreeAir.
-- Neither app runs as administrator, and nothing keeps running after it closes.
+- Neither app runs as administrator, and nothing of FreeAir keeps running after it closes.

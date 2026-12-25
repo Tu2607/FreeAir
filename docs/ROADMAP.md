@@ -10,6 +10,8 @@ Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each 
 
 **Milestone 5 complete on 2026-12-24.** The stream keeps running at 1440p when the Mac's monitor is switched to another device. [Display-switch recovery](specs/007-display-switch.md) and the optional [stand-in resolution](specs/008-stand-in-resolution.md) are implemented. The session survived every HDMI switch made while the Mac was unlocked, including two within about a second, and the PC lost at most about half a second of picture per switch. See [display switching](research/display-switching.md) and [stand-in resolution](research/stand-in-resolution.md). The [three-hour run](research/display-switching.md#three-hour-run) kept one session through seven switches at 60 fps in motion, dropped no pictures and showed client memory level over its second half.
 
+**Milestone 6 complete on 2026-12-25.** A small [desktop app](specs/009-desktop-apps.md) on each machine replaces the terminal for everyday use. Twenty connects in a row worked without memory growth, the hidden Mac app kept 60 fps, and settings, port changes and the stand-in choice work from the windows. See the [results](research/desktop-apps.md), including three points that were [not checked](research/desktop-apps.md#not-checked).
+
 | Milestone | Verification target |
 | --- | --- |
 | 1. Protocol and QUIC | Race-tested enrollment, mutual TLS and loopback negotiation, GOP framing, QUIC repair and fresh IDR recovery. |
@@ -17,3 +19,4 @@ Follow [the milestone checklist](TESTING.md#milestone-checklist) in order. Each 
 | 3. Windows renderer | Play the host recording at 1:1 with hardware decoding in the DLL smoke test. |
 | 4. LAN streaming | Verify automatic decoder pool selection on Windows, pixel mapping and recovery. Target 60 fps during motion and recovery within 250 ms. Target under 50 ms at default settings and verify [one-hour stability](TESTING.md#latency-and-soak-test). |
 | 5. Display switching | Keep one session at 1440p through HDMI switches, with the picture back within 2 seconds and client memory level over about three hours. |
+| 6. Desktop apps | Pair, stream and change settings on both machines without a terminal, with 20 connects in a row and 60 fps while the Mac app is hidden. |

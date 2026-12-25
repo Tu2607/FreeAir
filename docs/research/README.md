@@ -26,4 +26,6 @@ AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [a
 
 [LAN streaming validation](lan-streaming.md) records the Milestone 4 automated and hardware results.
 
+[Desktop apps](desktop-apps.md) records the checks of both apps for step 009, including repeated sessions, a hidden Mac app and the bitrate choices.
+
 [Display switching](display-switching.md) records how the stream survives an HDMI switch, with recovery times and client memory for step 007, including a three-hour run.
