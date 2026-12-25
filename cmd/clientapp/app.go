@@ -32,11 +32,12 @@ type form struct {
 	address    string
 	port       string
 	buffer     int
+	bitrate    int // one of settings.Bitrates
 	fullscreen bool
 }
 
 func newForm(s settings.Settings) form {
-	return form{s.Address, fmt.Sprint(s.Port), s.BufferFrames, s.Fullscreen}
+	return form{s.Address, fmt.Sprint(s.Port), s.BufferFrames, s.BitrateMbps, s.Fullscreen}
 }
 
 // parse checks the fields. The error is a sentence for the user.
@@ -57,7 +58,7 @@ func (f form) merge(s settings.Settings) settings.Settings {
 	if port, err := settings.ParsePort(f.port); err == nil {
 		s.Port = int(port)
 	}
-	s.BufferFrames, s.Fullscreen = f.buffer, f.fullscreen
+	s.BufferFrames, s.BitrateMbps, s.Fullscreen = f.buffer, f.bitrate, f.fullscreen
 	return s
 }
 
@@ -104,7 +105,7 @@ func (a *app) connect(f form) {
 		}
 		var shown atomic.Bool
 		err = s.View(ctx, cancel, viewer.Options{
-			Addr: addr, BufferFrames: f.buffer, Fullscreen: f.fullscreen,
+			Addr: addr, BufferFrames: f.buffer, BitrateMbps: f.bitrate, Fullscreen: f.fullscreen,
 			Shown: func() {
 				shown.Store(true)
 				a.ui.Hide()

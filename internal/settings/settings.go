@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,17 +23,22 @@ var (
 	errAddress = errors.New("Enter the Mac's address on the local network, such as 192.168.1.50.")
 )
 
+// Bitrates are the choices of the PC app in Mbps, up to the most that the Mac app
+// sends.
+var Bitrates = []int{25, 50, 100}
+
 // Settings are the saved choices. The Mac app uses only the address and port.
 type Settings struct {
 	Address      string `json:"address"` // empty until the first use
 	Port         int    `json:"port"`
 	BufferFrames int    `json:"buffer_frames"`
+	BitrateMbps  int    `json:"bitrate_mbps"`
 	Fullscreen   bool   `json:"fullscreen"`
 }
 
 // Defaults returns the settings of a first start.
 func Defaults() Settings {
-	return Settings{Port: DefaultPort, BufferFrames: 1, Fullscreen: true}
+	return Settings{Port: DefaultPort, BufferFrames: 1, BitrateMbps: 100, Fullscreen: true}
 }
 
 // Load reads the settings. A missing or damaged file gives the defaults, and so
@@ -55,6 +61,9 @@ func Load(path string) Settings {
 	}
 	if s.BufferFrames < 0 || s.BufferFrames > 2 {
 		s.BufferFrames = defaults.BufferFrames
+	}
+	if !slices.Contains(Bitrates, s.BitrateMbps) {
+		s.BitrateMbps = defaults.BitrateMbps
 	}
 	return s
 }

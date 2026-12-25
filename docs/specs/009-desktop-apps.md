@@ -1,6 +1,6 @@
 # 009: Desktop apps
 
-Status: approved on 2026-12-24. Implementation started, hardware checks pending. This is the only step of Milestone 6.
+Status: approved on 2026-12-24, with the bitrate choice added later that day. Implementation started, hardware checks pending. This is the only step of Milestone 6.
 
 ## Objective
 
@@ -20,8 +20,9 @@ Mac: FreeAir.app                    PC: FreeAir.exe
 Address  [192.168.1.50 ▾]           Mac address  [192.168.1.50]
 Port     [50000]                    Port         [50000]
 [ Start ]   [ Pair… ]               Buffer       [ 1 frame ▾ ]
-Status: PC connected, 1440p         [x] Fullscreen on connect
-Stand-in display  [ 1440p ▾ ]       [ Connect ]   [ Pair… ]
+Status: PC connected, 1440p         Bitrate      [ 100 Mbps ▾ ]
+Stand-in display  [ 1440p ▾ ]       [x] Fullscreen on connect
+                                    [ Connect ]   [ Pair… ]
                                     Status: ready
 ```
 
@@ -42,6 +43,7 @@ Stand-in display  [ 1440p ▾ ]       [ Connect ]   [ Pair… ]
 ### PC
 
 - Buffer offers 0, 1 (default) or 2 frames. Fullscreen on connect starts switched on.
+- Bitrate offers 25, 50 or 100 (default) Mbps for a slow or busy network. It takes effect at the next connection. The Mac app sends at most 100 Mbps.
 - Enter connects. The window stays visible with a way to cancel until the first picture, then hides.
 - Esc ends the stream, as it does now. The window returns after every session and shows the reason if it failed.
 
@@ -53,7 +55,7 @@ Stand-in display  [ 1440p ▾ ]       [ Connect ]   [ Pair… ]
 
 ### Settings
 
-Save the address, port, buffer and fullscreen choices in the existing FreeAir folder of the current user. The file holds no keys or passwords. The stand-in choice is not saved there, because macOS holds it.
+Save the address, port, buffer, bitrate and fullscreen choices in the existing FreeAir folder of the current user. The file holds no keys or passwords. The stand-in choice is not saved there, because macOS holds it.
 
 ## Design
 
@@ -94,7 +96,7 @@ Offer 1440p and the macOS default, following the rules of [008](008-stand-in-res
 4. Run one fixed command, with no text from the user in it, that changes only the two known values.
 5. Read the values back. Tell the user to keep the monitor connected and restart before switching HDMI.
 
-The way to ask for the password is **not settled**. The first candidate is AppleScript's `do shell script … with administrator privileges`. It would run a shell as root, which is broader than the current `sudo` with `defaults`. Step 2 of the work sequence decides whether that is acceptable under the [rule above](#administrator-rights).
+macOS asks for the password through AppleScript's `do shell script … with administrator privileges`, in a separate `osascript` process with an empty environment. This runs a shell as root, which is broader than the current `sudo` with `defaults`. The [trial](../research/stand-in-resolution.md#asking-for-the-password-in-the-app) found it acceptable under the [rule above](#administrator-rights): the command is fixed, macOS asks every time and nothing keeps running.
 
 ### Notes from the current code
 
@@ -154,7 +156,7 @@ Nothing new. The host listens on the chosen private address and UDP port only af
 
 - Pair, stream, stop, reconnect and pair again using only the apps
 - Change the port on both machines and reconnect without pairing again
-- Each buffer setting and fullscreen choice takes effect and is remembered after a restart of the app
+- Each buffer, bitrate and fullscreen choice takes effect and is remembered after a restart of the app
 - The stream runs at 60 fps with the Mac app hidden for at least 10 minutes
 - An HDMI switch during a session started from the app
 - 20 connects in a row in one run of the PC app

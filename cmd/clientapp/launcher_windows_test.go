@@ -104,7 +104,7 @@ func is(proc *windows.LazyProc, hwnd uintptr) bool {
 }
 
 func TestLauncherFields(t *testing.T) {
-	want := form{address: "192.168.1.50", port: "5000", buffer: 2, fullscreen: true}
+	want := form{address: "192.168.1.50", port: "5000", buffer: 2, bitrate: 50, fullscreen: true}
 	l, _ := openLauncher(t, want)
 	var got form
 	l.on(func() { got = l.form() })

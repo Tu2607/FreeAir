@@ -20,8 +20,8 @@ type store interface {
 	Paired() (bool, error)
 	Forget() error
 	Pair(context.Context, netip.AddrPort, transport.Prompt) error
-	// View uses the address, buffer, fullscreen and Shown options. The calling
-	// thread must be locked.
+	// View uses the address, buffer, bitrate, fullscreen and Shown options. The
+	// calling thread must be locked.
 	View(context.Context, context.CancelCauseFunc, viewer.Options) error
 }
 
@@ -69,7 +69,7 @@ func (c credentials) View(ctx context.Context, cancel context.CancelCauseFunc, o
 		return err
 	}
 	// The same values as the defaults of the command-line client.
-	o.IntegerScale, o.TitleStats, o.FPS, o.BitrateMbps, o.Log = true, true, 60, 100, io.Discard
+	o.IntegerScale, o.TitleStats, o.FPS, o.Log = true, true, 60, io.Discard
 	return viewer.Run(ctx, cancel, device, o)
 }
 

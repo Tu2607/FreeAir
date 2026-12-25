@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"freeair/internal/clientwin"
+	"freeair/internal/settings"
 )
 
 const idPair = 100
@@ -17,7 +20,7 @@ type launcher struct {
 	*panel
 	app *app
 
-	address, port, buffer, fullscreen, connect, pair, cancel, status uintptr
+	address, port, buffer, bitrate, fullscreen, connect, pair, cancel, status uintptr
 
 	closed chan struct{} // closed when the window is destroyed
 	mu     sync.Mutex
@@ -43,13 +46,15 @@ func newLauncher(a *app, f form, status string) (*launcher, error) {
 	label("Port", 48)
 	l.port = p.add("EDIT", f.port, wsTabStop|esAutoHScroll|esNumber, wsExClient, 0, fieldX, 48, 72, fieldHeight)
 	label("Buffer", 80)
-	// The height of the box includes its list.
+	// The height of a box includes its list.
 	l.buffer = p.add("COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDown, 0, 0, fieldX, 80, 96, 120)
-	l.fullscreen = p.add("BUTTON", "Fullscreen on connect", wsTabStop|bsAutoCheckbox, 0, 0, fieldX, 112, 200, 20)
-	l.connect = p.add("BUTTON", "Connect", wsTabStop|bsDefButton, 0, idOK, 16, 148, buttonWidth, buttonHeight)
-	l.pair = p.add("BUTTON", "Pair…", wsTabStop|bsPushButton, 0, idPair, 120, 148, buttonWidth, buttonHeight)
-	l.cancel = p.add("BUTTON", "Cancel", wsTabStop|bsPushButton, 0, idCancel, 224, 148, buttonWidth, buttonHeight)
-	l.status = p.add("STATIC", status, ssNoPrefix|ssEditControl, 0, 0, 16, 192, 408, 104)
+	label("Bitrate", 112)
+	l.bitrate = p.add("COMBOBOX", "", wsTabStop|wsVScroll|cbsDropDown, 0, 0, fieldX, 112, 96, 120)
+	l.fullscreen = p.add("BUTTON", "Fullscreen on connect", wsTabStop|bsAutoCheckbox, 0, 0, fieldX, 144, 200, 20)
+	l.connect = p.add("BUTTON", "Connect", wsTabStop|bsDefButton, 0, idOK, 16, 180, buttonWidth, buttonHeight)
+	l.pair = p.add("BUTTON", "Pair…", wsTabStop|bsPushButton, 0, idPair, 120, 180, buttonWidth, buttonHeight)
+	l.cancel = p.add("BUTTON", "Cancel", wsTabStop|bsPushButton, 0, idCancel, 224, 180, buttonWidth, buttonHeight)
+	l.status = p.add("STATIC", status, ssNoPrefix|ssEditControl, 0, 0, 16, 224, 408, 104)
 	if p.err != nil {
 		procDestroyWindow.Call(p.hwnd)
 		return nil, p.err
@@ -58,6 +63,10 @@ func newLauncher(a *app, f form, status string) (*launcher, error) {
 		procSendMessage.Call(l.buffer, cbAddString, 0, uintptr(unsafe.Pointer(text(name))))
 	}
 	procSendMessage.Call(l.buffer, cbSetCurSel, uintptr(f.buffer), 0)
+	for _, mbps := range settings.Bitrates {
+		procSendMessage.Call(l.bitrate, cbAddString, 0, uintptr(unsafe.Pointer(text(fmt.Sprintf("%d Mbps", mbps)))))
+	}
+	procSendMessage.Call(l.bitrate, cbSetCurSel, uintptr(slices.Index(settings.Bitrates, f.bitrate)), 0)
 	if f.fullscreen {
 		procSendMessage.Call(l.fullscreen, bmSetCheck, 1, 0)
 	}
@@ -82,7 +91,7 @@ func newLauncher(a *app, f form, status string) (*launcher, error) {
 		procPostQuitMessage.Call(0)
 	}
 	p.call = l.runCalls
-	p.width, p.height = 440, 304
+	p.width, p.height = 440, 336
 	width, height := p.outerSize()
 	procSetWindowPos.Call(p.hwnd, 0, 0, 0, uintptr(width), uintptr(height), swpNoMove|swpNoZOrder|swpNoActivate)
 	return l, nil
@@ -96,8 +105,11 @@ func (l *launcher) form() form {
 		return windows.UTF16ToString(buffer[:])
 	}
 	buffer, _, _ := procSendMessage.Call(l.buffer, cbGetCurSel, 0, 0)
+	bitrate, _, _ := procSendMessage.Call(l.bitrate, cbGetCurSel, 0, 0)
+	bitrate = min(bitrate, uintptr(len(settings.Bitrates)-1)) // -1 means that nothing is selected
 	checked, _, _ := procSendMessage.Call(l.fullscreen, bmGetCheck, 0, 0)
-	return form{address: read(l.address), port: read(l.port), buffer: int(int32(buffer)), fullscreen: checked == 1}
+	return form{address: read(l.address), port: read(l.port), buffer: int(int32(buffer)),
+		bitrate: settings.Bitrates[bitrate], fullscreen: checked == 1}
 }
 
 // post queues fn for the UI thread. A sent message, unlike a posted one, also
@@ -140,7 +152,7 @@ func (l *launcher) SetBusy(busy bool) {
 		}
 		procEnableWindow.Call(l.connect, fields)
 		l.focusOn(next) // a disabled control must not keep the keyboard
-		for _, hwnd := range []uintptr{l.address, l.port, l.buffer, l.fullscreen, l.pair} {
+		for _, hwnd := range []uintptr{l.address, l.port, l.buffer, l.bitrate, l.fullscreen, l.pair} {
 			procEnableWindow.Call(hwnd, fields)
 		}
 		procEnableWindow.Call(l.cancel, cancel)

@@ -90,14 +90,14 @@ freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --
 | --- | --- | --- |
 | Window | AppKit through cgo, on the main thread | Win32 controls in Go, on the main thread |
 | Session | `internal/hosting` on goroutines | `internal/viewer`, each session on its own OS thread |
-| Fixed values | Main display, native size, up to 60 fps and 100 Mbps | 60 fps, 100 Mbps, pixel for pixel when it fits |
+| Fixed values | Main display, native size, up to 60 fps and 100 Mbps | 60 fps, pixel for pixel when it fits |
 
 - **Decisions** are in portable Go behind a small window interface, so the tests run without a screen. The window code only draws and passes on events.
-- **Settings** are in `host-settings.json` and `client-settings.json`, in the same folder as the [trust state](DEVELOPMENT.md#building-the-client). They hold the address, port, buffer and fullscreen choices. A damaged file or a value out of range gives the default.
+- **Settings** are in `host-settings.json` and `client-settings.json`, in the same folder as the [trust state](DEVELOPMENT.md#building-the-client). They hold the address, port, buffer, bitrate and fullscreen choices. A damaged file or a value out of range gives the default.
 - **Pairing** follows the [enrollment rules](#enrollment). The dialog always shows both fingerprints. Everything except a click on Yes, or choosing it with the keyboard, means No. The Mac must open pairing first.
 - **The PC's session thread** exits after each session. A stream window ends only its own message loop, so the launcher keeps running.
 - **The Mac app** tells macOS not to slow it down while it hosts or pairs. The Mac can still go to sleep when it is idle.
-- **Stand-in display:** the Mac app shows the [saved setting](#stand-in-resolution). It cannot change the setting yet, because the way to ask for administrator rights is [not settled](specs/009-desktop-apps.md#stand-in-display). Use the command until then.
+- **Stand-in display:** the Mac app shows the [saved setting](#stand-in-resolution). After a confirmation it changes both values with one fixed command, which `osascript` runs as root once macOS has [asked for the password](research/stand-in-resolution.md#asking-for-the-password-in-the-app). It then reads the values back and offers to undo a half change.
 
 ## QUIC session
 

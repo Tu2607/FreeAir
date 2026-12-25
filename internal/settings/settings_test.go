@@ -8,7 +8,7 @@ import (
 
 func TestSaveAndLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "client-settings.json")
-	want := Settings{Address: "192.168.1.50", Port: 5000, BufferFrames: 0, Fullscreen: false}
+	want := Settings{Address: "192.168.1.50", Port: 5000, BufferFrames: 0, BitrateMbps: 25, Fullscreen: false}
 	if err := Save(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestLoadFallsBackToDefaults(t *testing.T) {
 	if got := Load(path); got != Defaults() {
 		t.Fatalf("missing file: %+v", got)
 	}
-	want := Settings{Port: 50000, BufferFrames: 1, Fullscreen: true}
+	want := Settings{Port: 50000, BufferFrames: 1, BitrateMbps: 100, Fullscreen: true}
 	for name, data := range map[string]string{
 		"empty":        "",
 		"not JSON":     "port=5000",
@@ -37,6 +37,8 @@ func TestLoadFallsBackToDefaults(t *testing.T) {
 		"high port":    `{"port":65536}`,
 		"buffer":       `{"buffer_frames":3}`,
 		"negative":     `{"buffer_frames":-1,"port":-5}`,
+		"bitrate":      `{"bitrate_mbps":200}`,
+		"no bitrate":   `{"bitrate_mbps":0}`,
 		"public":       `{"address":"8.8.8.8"}`,
 		"not a number": `{"address":"mac.local"}`,
 	} {
@@ -48,11 +50,12 @@ func TestLoadFallsBackToDefaults(t *testing.T) {
 		}
 	}
 
-	// One bad value does not discard the others.
+	// One bad value does not discard the others. A file from before a setting
+	// existed gives its default.
 	if err := os.WriteFile(path, []byte(`{"address":"10.0.0.2","port":80,"buffer_frames":2,"fullscreen":false}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := Load(path), (Settings{Address: "10.0.0.2", Port: 50000, BufferFrames: 2}); got != want {
+	if got, want := Load(path), (Settings{Address: "10.0.0.2", Port: 50000, BufferFrames: 2, BitrateMbps: 100}); got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }

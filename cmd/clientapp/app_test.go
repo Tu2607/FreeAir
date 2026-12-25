@@ -18,7 +18,7 @@ import (
 	"freeair/internal/viewer"
 )
 
-var valid = form{address: "192.168.1.50", port: "50000", buffer: 1, fullscreen: true}
+var valid = form{address: "192.168.1.50", port: "50000", buffer: 1, bitrate: 100, fullscreen: true}
 
 // fakeUI records what the launcher shows.
 type fakeUI struct {
@@ -131,7 +131,7 @@ func untilCancelled(ctx context.Context) error {
 func TestFirstStart(t *testing.T) {
 	a, u, s := newApp(t)
 	f, status := a.load()
-	if want := (form{address: "", port: "50000", buffer: 1, fullscreen: true}); f != want || status != "Ready." {
+	if want := (form{address: "", port: "50000", buffer: 1, bitrate: 100, fullscreen: true}); f != want || status != "Ready." {
 		t.Errorf("got %+v, %q", f, status)
 	}
 	expect(t, u)
@@ -176,11 +176,11 @@ func TestSession(t *testing.T) {
 		a.stop()
 		return untilCancelled(ctx)
 	}
-	f := form{address: "192.168.1.50", port: "5000", buffer: 2, fullscreen: false}
+	f := form{address: "192.168.1.50", port: "5000", buffer: 2, bitrate: 25, fullscreen: false}
 	a.connect(f)
 	wait(t, u.idle)
 	expect(t, u, "busy", "status Connecting to 192.168.1.50:5000…", "hide", "status Stopping…", "status Disconnected.", "idle", "show")
-	if s.options.BufferFrames != 2 || s.options.Fullscreen || !slices.Equal(s.dialed, []netip.AddrPort{netip.MustParseAddrPort("192.168.1.50:5000")}) {
+	if s.options.BufferFrames != 2 || s.options.BitrateMbps != 25 || s.options.Fullscreen || !slices.Equal(s.dialed, []netip.AddrPort{netip.MustParseAddrPort("192.168.1.50:5000")}) {
 		t.Errorf("options %+v, dialed %v", s.options, s.dialed)
 	}
 	if got, _ := a.load(); got != f {
@@ -330,9 +330,9 @@ func TestCancelPairing(t *testing.T) {
 
 func TestClose(t *testing.T) {
 	a, u, s := newApp(t)
-	a.close(form{address: "10.0.0.2", port: "bad", buffer: 0})
+	a.close(form{address: "10.0.0.2", port: "bad", buffer: 0, bitrate: 50})
 	wait(t, u.quit)
-	want := settings.Settings{Address: "10.0.0.2", Port: 50000, BufferFrames: 0}
+	want := settings.Settings{Address: "10.0.0.2", Port: 50000, BufferFrames: 0, BitrateMbps: 50}
 	if got := settings.Load(s.path); got != want {
 		t.Errorf("saved %+v, want %+v", got, want)
 	}

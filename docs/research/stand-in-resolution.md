@@ -10,6 +10,7 @@ When no monitor is connected, macOS creates a stand-in display, by default at 19
 | Setting the size for one user has no effect | [User-level setting](#user-level-setting) |
 | Setting it system-wide works after a restart | [System-wide setting](#system-wide-setting) |
 | `reset` without a restart does not last | [Reset without restarting](#reset-without-restarting) |
+| The app can ask for the password safely | [Asking for the password in the app](#asking-for-the-password-in-the-app) |
 | `reset` with a restart gives 1080p again | [Reset and restart](#reset-followed-by-restart-and-live-hdmi-switching) |
 | `1440p` with a restart gives 1440p again | [Restore and restart](#restoring-1440p-and-switching-after-restart) |
 | `status` needs no Screen Recording access | [Permission check](#status-without-screen-recording-permission) |
@@ -105,3 +106,19 @@ The same session continued through both switches and repeated `status` checks. A
 - The macOS privacy log shows no Screen Recording request and no prompt. Its only entries for the command are silent input-monitoring checks (`ListenEvent`) from connecting to the window server.
 - A second run in a sandbox gave the same output. The sandbox kills the process if it tries to use the network, Keychain, FreeAir's pairing folder, `sudo`, `defaults` or the ScreenCaptureKit service. Control commands that touched the network and the pairing folder were killed.
 - The stream continued with zero drops.
+
+## Asking for the password in the app
+
+**Tried on 2026-12-24** with a throwaway file instead of the real setting, for [spec 009](../specs/009-desktop-apps.md#stand-in-display). A separate `/usr/bin/osascript` process ran one fixed command through `do shell script … with administrator privileges`.
+
+| Question | Result |
+| --- | --- |
+| What runs as root? | `/bin/sh -c` with the fixed command, started by macOS's own `authtrampoline` |
+| Does root receive the caller's environment? | Yes. A marker variable arrived, so FreeAir starts `osascript` with an empty environment. |
+| Does macOS reuse the password? | No. A second request right after the first asked again. |
+| Is anything left running? | No |
+| Are the values saved as integers? | Yes, judging by the file size, which is 66 bytes for integers and 70 for text |
+
+The new file could be read only by root, because `defaults` creates files that way in an ordinary folder. The real file already exists and every user can read it.
+
+Cancelling the prompt was not tried. FreeAir recognizes it by the error number -128, which a test checks against the real `osascript` without asking for rights.

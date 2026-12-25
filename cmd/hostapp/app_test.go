@@ -731,7 +731,7 @@ func TestSettingsHoldNoSecrets(t *testing.T) {
 	run(t, func(f *fixture) {
 		f.quit(address, "5000")
 		data, err := os.ReadFile(f.path)
-		if err != nil || !bytes.Contains(data, []byte(address)) || bytes.Count(data, []byte(":")) != 4 {
+		if err != nil || !bytes.Contains(data, []byte(address)) || bytes.Count(data, []byte(":")) != 5 {
 			t.Errorf("settings file %s, %v", data, err)
 		}
 	})
