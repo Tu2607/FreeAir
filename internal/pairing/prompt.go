@@ -70,18 +70,33 @@ func Printable(s string) string {
 	}, s)
 }
 
+// quoteName shortens and quotes a name that the peer chose, which keeps control
+// characters and fake lines out of the prompt.
+func quoteName(s string) string {
+	name, more := []rune(s), ""
+	if len(name) > maxName {
+		name, more = name[:maxName], "..."
+	}
+	return strconv.Quote(string(name)) + more
+}
+
+// Details describes a candidate for the approval dialog of a desktop app. local
+// and peer say which device each fingerprint belongs to, such as "This Mac".
+func Details(c transport.Candidate, local, peer string) string {
+	name := "not given"
+	if c.Name != "" {
+		name = quoteName(c.Name) + " (chosen by the device, not verified)"
+	}
+	return fmt.Sprintf("Name: %s\nAddress: %v\n\n%s:\n%s\n\n%s:\n%s\n\n"+
+		"Both screens show these two fingerprints. Choose Yes only if they match.",
+		name, c.Address, local, c.LocalFingerprint, peer, c.Fingerprint)
+}
+
 func describe(c transport.Candidate, verbose bool) string {
 	var b strings.Builder
 	b.WriteString("\nDevice asking to pair:\n")
 	if c.Name != "" {
-		// The peer chose this name, so quote it to keep control characters
-		// and fake lines off the terminal.
-		name := []rune(c.Name)
-		more := ""
-		if len(name) > maxName {
-			name, more = name[:maxName], "..."
-		}
-		fmt.Fprintf(&b, "  Name:    %s%s (chosen by the device, not verified)\n", strconv.Quote(string(name)), more)
+		fmt.Fprintf(&b, "  Name:    %s (chosen by the device, not verified)\n", quoteName(c.Name))
 	}
 	fmt.Fprintf(&b, "  Address: %v\n", c.Address)
 	if verbose {

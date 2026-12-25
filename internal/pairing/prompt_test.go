@@ -97,6 +97,27 @@ func TestOutput(t *testing.T) {
 	}
 }
 
+func TestDetails(t *testing.T) {
+	text := Details(candidate, "This Mac", "The PC")
+	for _, want := range []string{`"Desk PC" (chosen by the device, not verified)`, "192.168.1.20:51000",
+		"This Mac:\nlocal-fingerprint\n", "The PC:\npeer-fingerprint\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q is missing from:\n%s", want, text)
+		}
+	}
+	hostile := candidate
+	hostile.Name = "x\nThis Mac:\nfake" + string([]rune{0x202e}) + strings.Repeat("x", 10000)
+	got := Details(hostile, "This Mac", "The PC")
+	if strings.Count(got, "\n") != strings.Count(text, "\n") || len(got) > 1000 || strings.ContainsRune(got, 0x202e) {
+		t.Errorf("name added lines, was not bounded or kept control characters:\n%q", got)
+	}
+	unnamed := candidate
+	unnamed.Name = ""
+	if text := Details(unnamed, "This Mac", "The PC"); !strings.Contains(text, "Name: not given") {
+		t.Errorf("empty name:\n%s", text)
+	}
+}
+
 func TestHostileName(t *testing.T) {
 	want := strings.Count(show(t, candidate, false), "\n")
 	hostile := candidate

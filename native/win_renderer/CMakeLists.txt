@@ -4,6 +4,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# Build the Microsoft C++ runtime into the DLL, so that a PC needs no installed
+# runtime. Only C types cross the DLL boundary, and each side frees its own memory.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 if(MSVC)
   add_compile_options(/W4 /WX /external:W0)
 else()
@@ -57,4 +61,7 @@ if(WIN32)
   add_custom_command(TARGET renderer_smoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FFMPEG_DLLS} $<TARGET_FILE_DIR:renderer_smoke>
     VERBATIM)
+  # Collect what the desktop app needs, for tools/package-windows.sh.
+  install(TARGETS win_renderer RUNTIME DESTINATION .)
+  install(FILES ${FFMPEG_DLLS} "${FFMPEG_ROOT}/LICENSE.txt" DESTINATION .)
 endif()

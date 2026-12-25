@@ -9,7 +9,7 @@ Run Go checks from the repository root as packages land. The Go client cross-bui
 ```sh
 go vet ./...
 go test -race ./...
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./cmd/client
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./cmd/client ./cmd/clientapp
 ```
 
 A cross-build checks compilation only. Run Windows-specific tests on Windows. Record platform versions and distinguish passed, failed, skipped and unavailable checks.
@@ -84,9 +84,9 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
 - Implement [spec 006](specs/006-lan-streaming.md). Record results in [LAN streaming](research/lan-streaming.md).
 - **In-process session on the Mac:** join the real host source, transport and playback scheduler with a fake screen and renderer. Use an address assigned to the Mac and a free UDP port. macOS may ask to allow incoming connections.
   ```sh
-  FREEAIR_E2E=192.168.1.50:50001 go test -race -count=1 -v -run EndToEnd ./cmd/host
+  FREEAIR_E2E=192.168.1.50:50001 go test -race -count=1 -v -run EndToEnd ./internal/hosting
   ```
-- **On Windows, before streaming:** rebuild the DLL, run CTest and `renderer_smoke.exe <recording> --self-test`, then run `go test -count=1 ./internal/credstore ./internal/clientwin ./cmd/client`. [Prebuilt tests](DEVELOPMENT.md#testing-on-a-pc-without-go) work on a PC without Go.
+- **On Windows, before streaming:** rebuild the DLL, run CTest and `renderer_smoke.exe <recording> --self-test`, then run `go test -count=1 ./internal/credstore ./internal/clientwin ./internal/viewer ./cmd/client ./cmd/clientapp`. [Prebuilt tests](DEVELOPMENT.md#testing-on-a-pc-without-go) work on a PC without Go.
 - **Verification (Mac → Windows over LAN):**
   - `go build ./cmd/client` succeeds on Windows without `cgo` (`CGO_ENABLED=0`).
   - Use [pairing mode](ARCHITECTURE.md#command-line-interface) on real devices. Compare fingerprints with `--verbose`, approve locally and reconnect. Also test the standard prompt without fingerprints. Restart both applications and verify automatic authentication. Forget the receiver on the Mac and verify the active stream stops and the old key cannot reconnect. Check logs for secret disclosure.
@@ -98,7 +98,7 @@ Run the [portable and Windows build commands](DEVELOPMENT.md#building-the-render
   - Verify all three playback settings, including a single typed character followed by inactivity. Check that the final update appears on schedule without requiring another frame.
   - Complete the [latency and soak test](#latency-and-soak-test).
 
-### Milestone 5: Display Switching (`cmd/host` + `internal/capture`)
+### Milestone 5: Display Switching (`internal/hosting` + `internal/capture`)
 - Implement [spec 007](specs/007-display-switch.md). Its automated tests run with `go test -race ./...`.
 - The [end-to-end test](#milestone-4-end-to-end-go-client--lan-streaming-cmdclient--internalclientwin) also switches to a 1080p screen in the middle of a session.
 - The default tests do not cover the macOS error codes and lock keys in `capture_darwin.m`. After each macOS update, switch the display once while the Mac is unlocked and once while it is locked. The stream must continue the first time and end the second time.
@@ -127,6 +127,11 @@ print(hashlib.sha256(plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)).hexdiges
 PYTHON
 }
 ```
+
+### Milestone 6: Desktop Apps (`cmd/hostapp` + `cmd/clientapp`)
+- Implement [spec 009](specs/009-desktop-apps.md). Its automated tests run with `go test -race ./...`. The tests of the Windows launcher run only [on the PC](DEVELOPMENT.md#testing-on-a-pc-without-go).
+- One test reads the source and fails if anything besides the stand-in setting can ask for administrator rights.
+- **Verification (Mac → Windows over LAN):** build [both apps](DEVELOPMENT.md#building-the-desktop-apps) and run the [hardware checks](specs/009-desktop-apps.md#hardware-checks) from a standard user account.
 
 ## Latency and soak test
 

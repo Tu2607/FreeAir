@@ -9,7 +9,7 @@ Status of [spec 006](../specs/006-lan-streaming.md). Automated checks and the fi
 | `go vet ./...` for macOS and Windows, `go test -race -count=1 ./...` | Pass |
 | `freeair-host` build, `freeair-client.exe` cross-build with `CGO_ENABLED=0` | Pass |
 | Portable CMake build and CTest on the Mac | Pass, 2 of 2 |
-| [Full session](../../cmd/host/e2e_test.go) with a fake screen and renderer | Pass, 17 of 17 runs |
+| [Full session](../../internal/hosting/e2e_test.go) with a fake screen and renderer | Pass, 17 of 17 runs |
 
 The full session covers pairing, 3 s of motion at 60 fps, an update after idle, a damaged final update, a fatal renderer failure while idle, revocation and a refused reconnect. It ran over loopback in a temporary copy with the private-address check relaxed. The repository keeps the check, so the test there needs a LAN address.
 

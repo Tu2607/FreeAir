@@ -58,7 +58,7 @@ First run on the real HDMI switch, with the Mac streaming to the PC at 1440p60 a
 
 - **One session covered all four recoveries.** The client presented pictures after each one and stayed near 60 fps in motion. Neither side dropped a picture in 3,691 sent.
 - **On the PC** the user saw a brief hitch of about a second or less at each recovery, with no black flash, wrong colours or change in the window's size or position. This was judged by eye. The target is 2 seconds.
-- **The [end-to-end test](../TESTING.md#milestone-5-display-switching-cmdhost--internalcapture) passed** the same evening, including a simulated change to 1080p and back.
+- **The [end-to-end test](../TESTING.md#milestone-5-display-switching-internalhosting--internalcapture) passed** the same evening, including a simulated change to 1080p and back.
 - **At other sizes.** [Separate round trips](stand-in-resolution.md#reset-followed-by-restart-and-live-hdmi-switching) from 1440p to 1080p and back, and at 1440p throughout, also kept one session. The host recovered in 122–221 ms.
 
 ## Short switch run

@@ -1,4 +1,4 @@
-package main
+package hosting
 
 import (
 	"bytes"
@@ -364,6 +364,26 @@ func TestIdleDesktopServicesRefreshAndStatus(t *testing.T) {
 		if log.String() != want {
 			t.Fatalf("log:\n%s\nwant:\n%s", log.String(), want)
 		}
+	})
+}
+
+func TestResized(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMac(t, opens(onDisplay(t, 8, 1920, 1080, "I"), 0))
+		var sizes [][2]int
+		m.resized = func(w, h int) { sizes = append(sizes, [2]int{w, h}) }
+		r := startSession(t, m.source, m.send)
+		if want := [][2]int{{2560, 1440}}; !slices.Equal(sizes, want) {
+			t.Errorf("sizes %v when the session was ready, want %v", sizes, want)
+		}
+		m.first.lost <- stopped
+		synctest.Wait()
+		if want := [][2]int{{2560, 1440}, {1920, 1080}}; !slices.Equal(sizes, want) {
+			t.Errorf("sizes %v after a display change, want %v", sizes, want)
+		}
+		r.cancel()
+		r.wait(t)
+		m.Close()
 	})
 }
 

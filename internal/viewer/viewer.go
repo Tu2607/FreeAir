@@ -1,10 +1,14 @@
-package main
+// Package viewer runs one viewing session: the stream window, the player and
+// its statistics.
+package viewer
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,10 +17,59 @@ import (
 	"freeair/pkg/proto"
 )
 
-// errUserQuit is the cancellation cause for Esc, closing the window and Ctrl-C.
-var errUserQuit = errors.New("quit by user")
+var (
+	// ErrUserQuit is the cancellation cause for Esc, closing the window and
+	// anything else the user does to stop a session.
+	ErrUserQuit = errors.New("quit by user")
+	// ErrEnded means that the session is over without an error of its own.
+	ErrEnded = errors.New("the session ended")
+)
 
 const statsInterval = time.Second
+
+// Options describes one session. All fields except Shown are required.
+type Options struct {
+	Addr         netip.AddrPort // of the host
+	BufferFrames int            // playback delay, 0-2
+	Fullscreen   bool
+	IntegerScale bool // show the picture pixel for pixel when it fits
+	TitleStats   bool // show the statistics in the window title
+	FPS          int
+	BitrateMbps  int
+	Log          io.Writer // progress, then statistics once a second
+	// Shown is called once, when the stream window has appeared. It runs on the
+	// render thread and must not block. Set it if a window of this process is in
+	// front, so that the stream window takes the keyboard from it.
+	Shown func()
+}
+
+// Run connects to the host and plays its stream until the session ends. The
+// caller's thread must be locked. It becomes the thread of the stream window.
+// Run returns nil only if the user quit. cancel must belong to ctx.
+func Run(ctx context.Context, cancel context.CancelCauseFunc, device *transport.Device, o Options) error {
+	hello := proto.Hello{Codec: "hevc", Chroma: "420-10bit", FPS: uint32(o.FPS), BitrateMbps: uint32(o.BitrateMbps)}
+	return stream(ctx, cancel, o, backend{
+		newWindow: func(w clientwin.WindowOptions) (window, error) {
+			created, err := clientwin.NewWindow(w)
+			if err != nil {
+				return nil, err
+			}
+			return created, nil
+		},
+		newPlayer: func(open func() (clientwin.Renderer, error), p clientwin.PlayerOptions) (player, error) {
+			created, err := clientwin.NewPlayer(open, p)
+			if err != nil {
+				return nil, err
+			}
+			return created, nil
+		},
+		view: func(ctx context.Context, decoder transport.Decoder) error {
+			fmt.Fprintf(o.Log, "connecting to %s; the window opens with the first picture\n", o.Addr)
+			_, err := device.View(ctx, o.Addr, hello, decoder)
+			return err
+		},
+	})
+}
 
 // window and player are what a streaming session needs from clientwin.
 type window interface {
@@ -39,23 +92,21 @@ type backend struct {
 	newWindow func(clientwin.WindowOptions) (window, error)
 	newPlayer func(func() (clientwin.Renderer, error), clientwin.PlayerOptions) (player, error)
 	view      func(context.Context, transport.Decoder) error
-	out       io.Writer
 }
 
-// stream runs one session. The caller's thread becomes the UI thread. It
-// returns nil only if the user quit.
-func stream(ctx context.Context, cancel context.CancelCauseFunc, o options, b backend) error {
+func stream(ctx context.Context, cancel context.CancelCauseFunc, o Options, b backend) error {
 	// The window can ask for a redraw before the player exists.
 	var current atomic.Pointer[player]
 	w, err := b.newWindow(clientwin.WindowOptions{
 		Title:      "FreeAir",
-		Fullscreen: o.fullscreen,
+		Fullscreen: o.Fullscreen,
+		TakeFocus:  o.Shown != nil,
 		Redraw: func() {
 			if p := current.Load(); p != nil {
 				(*p).Redraw()
 			}
 		},
-		Close: func() { cancel(errUserQuit) },
+		Close: func() { cancel(ErrUserQuit) },
 	})
 	if err != nil {
 		return err
@@ -71,17 +122,28 @@ func stream(ctx context.Context, cancel context.CancelCauseFunc, o options, b ba
 	if err := w.Run(); err != nil {
 		cancel(&transport.FatalError{Err: err})
 	}
-	return explain(<-done)
+	return <-done
 }
 
 // play owns the player from creation to Close.
-func play(ctx context.Context, cancel context.CancelCauseFunc, o options, b backend, w window,
+func play(ctx context.Context, cancel context.CancelCauseFunc, o Options, b backend, w window,
 	current *atomic.Pointer[player]) error {
+	show := w.Show
+	if o.Shown != nil {
+		shown := sync.OnceFunc(o.Shown)
+		show = func(width, height uint32) error {
+			err := w.Show(width, height)
+			if err == nil {
+				shown()
+			}
+			return err
+		}
+	}
 	p, err := b.newPlayer(
-		func() (clientwin.Renderer, error) { return w.OpenRenderer(o.integerScale) },
+		func() (clientwin.Renderer, error) { return w.OpenRenderer(o.IntegerScale) },
 		clientwin.PlayerOptions{
-			BufferFrames: o.bufferFrames,
-			Configured:   w.Show,
+			BufferFrames: o.BufferFrames,
+			Configured:   show,
 			Fatal:        func(err error) { cancel(err) },
 		})
 	if err != nil {
@@ -95,7 +157,7 @@ func play(ctx context.Context, cancel context.CancelCauseFunc, o options, b back
 	reported := make(chan struct{})
 	go func() {
 		defer close(reported)
-		report(stop, o.titleStats, m, w, b.out)
+		report(stop, o.TitleStats, m, w, o.Log)
 	}()
 	err = b.view(ctx, m)
 	close(stop)
@@ -110,23 +172,12 @@ func result(cause, err error) error {
 	switch {
 	case errors.As(cause, &fatal):
 		return cause
-	case errors.Is(err, errUserQuit):
+	case errors.Is(err, ErrUserQuit):
 		return nil
-	case err == nil && cause == errUserQuit:
+	case err == nil && cause == ErrUserQuit:
 		return nil
 	case err == nil:
-		return errors.New("the session ended")
-	}
-	return err
-}
-
-// explain adds what the user can do about a session error.
-func explain(err error) error {
-	switch {
-	case errors.Is(err, transport.ErrHostBusy):
-		return fmt.Errorf("%w; it may still be ending the previous session, try again in about 10 seconds", err)
-	case errors.Is(err, transport.ErrUntrustedPeer):
-		return fmt.Errorf("%w; to pair again, run --forget on both devices and then --pair on both", err)
+		return ErrEnded
 	}
 	return err
 }

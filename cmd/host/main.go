@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"freeair/internal/capture"
+	"freeair/internal/hosting"
 	"freeair/internal/pairing"
 	"freeair/internal/standin"
 )
@@ -299,19 +300,7 @@ func reportStats(ctx context.Context, c *capture.Capturer, w io.Writer) {
 		case <-t.C:
 		}
 		s := c.Stats()
-		fmt.Fprintln(w, statsLine(prev, s))
+		fmt.Fprintln(w, hosting.StatsLine(prev, s))
 		prev = s
 	}
-}
-
-// statsLine describes the second between two snapshots: fps, Mbps, average
-// encode time, IDRs and drops.
-func statsLine(prev, s capture.Stats) string {
-	frames := s.Frames - prev.Frames
-	encode := 0.0
-	if frames > 0 {
-		encode = float64((s.EncodeTime-prev.EncodeTime)/time.Microsecond) / float64(frames) / 1000
-	}
-	return fmt.Sprintf("%3d fps | %6.1f Mbps | encode %5.1f ms | IDR %d | drops %d",
-		frames, float64(s.Bytes-prev.Bytes)*8/1e6, encode, s.IDRs-prev.IDRs, s.Drops-prev.Drops)
 }

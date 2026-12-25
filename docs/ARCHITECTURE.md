@@ -4,7 +4,7 @@ This document defines the planned MVP. The [project scope](PROJECT.md), [securit
 
 | Topic | Design |
 | --- | --- |
-| Getting connected | [Device trust](#device-trust) · [CLI](#command-line-interface) · [Network exposure](NETWORKING.md) |
+| Getting connected | [Device trust](#device-trust) · [CLI](#command-line-interface) · [Desktop apps](#desktop-apps) · [Network exposure](NETWORKING.md) |
 | Session protocol | [QUIC](#quic-session) · [Control messages](#control-messages) · [Video records](#video-wire-format) |
 | Keeping up | [Feedback](#client-feedback-and-backpressure) · [Recovery](#recovery-and-stream-switching) · [Playback](#playback-timing) · [Memory](#memory-budget) |
 | Platform design | [Mac capture](#macos-host) · [Windows client](#windows-client) · [Native renderer](#windows-renderer) |
@@ -81,6 +81,23 @@ freeair-client --host 192.168.1.50:50000 --buffer-frames 1 --fullscreen=false --
 ```
 
 `--buffer-frames` accepts 0, 1 (default) or 2. At 60 fps these select 0, 16.67 or 33.33 ms of [intentional playback delay](#playback-timing). Reject other values.
+
+## Desktop apps
+
+`FreeAir.app` on the Mac and `FreeAir.exe` on the PC are small windows over the same hosting, viewing, pairing and credential code as the commands. [Spec 009](specs/009-desktop-apps.md) defines their behaviour. The [roadmap](ROADMAP.md) says what has been verified.
+
+| Part | Mac (`cmd/hostapp`) | PC (`cmd/clientapp`) |
+| --- | --- | --- |
+| Window | AppKit through cgo, on the main thread | Win32 controls in Go, on the main thread |
+| Session | `internal/hosting` on goroutines | `internal/viewer`, each session on its own OS thread |
+| Fixed values | Main display, native size, up to 60 fps and 100 Mbps | 60 fps, 100 Mbps, pixel for pixel when it fits |
+
+- **Decisions** are in portable Go behind a small window interface, so the tests run without a screen. The window code only draws and passes on events.
+- **Settings** are in `host-settings.json` and `client-settings.json`, in the same folder as the [trust state](DEVELOPMENT.md#building-the-client). They hold the address, port, buffer and fullscreen choices. A damaged file or a value out of range gives the default.
+- **Pairing** follows the [enrollment rules](#enrollment). The dialog always shows both fingerprints. Everything except a click on Yes, or choosing it with the keyboard, means No. The Mac must open pairing first.
+- **The PC's session thread** exits after each session. A stream window ends only its own message loop, so the launcher keeps running.
+- **The Mac app** tells macOS not to slow it down while it hosts or pairs. The Mac can still go to sleep when it is idle.
+- **Stand-in display:** the Mac app shows the [saved setting](#stand-in-resolution). It cannot change the setting yet, because the way to ask for administrator rights is [not settled](specs/009-desktop-apps.md#stand-in-display). Use the command until then.
 
 ## QUIC session
 
@@ -264,7 +281,7 @@ Milestone 2 implements this design in `internal/capture` following [spec 003](sp
 
 ### Display changes
 
-A session that follows the main display continues when that display is disconnected or restored, for example by an HDMI switch. [Spec 007](specs/007-display-switch.md) defines the rules and `cmd/host/source.go` implements them.
+A session that follows the main display continues when that display is disconnected or restored, for example by an HDMI switch. [Spec 007](specs/007-display-switch.md) defines the rules and `internal/hosting/source.go` implements them.
 
 1. ScreenCaptureKit stops with `SCStreamErrorNoCaptureSource`. No other code starts a recovery, and the message text is never used.
 2. The host ends the session if the Mac is locked or its lock state is unknown. Otherwise it closes the old capture and lists the displays again. It ends the session if the lost display is still there. CoreGraphics is not used for this, because it [still reported lost displays as online](research/display-switching.md#stop-code-and-lock-detection).
@@ -287,7 +304,7 @@ Three limits are known.
 - **Window Management (`window_windows.go`):**
   - Create a Win32 window sized initially to match `SESSION_CONFIG` dimensions (clamped to monitor work area) or start borderless fullscreen if `--fullscreen` is passed.
   - Handle `WM_KEYDOWN` for `F11` or `Alt+Enter` to toggle borderless fullscreen (`WS_POPUP` covering the current monitor's `MONITORINFO.rcMonitor`), and `WM_SIZE` to call `RendererResize`.
-  - Keep the Win32 message pump on the locked OS main thread (`runtime.LockOSThread()`).
+  - Keep the Win32 message pump on one locked OS thread (`runtime.LockOSThread()`). The command uses the main thread and the [desktop app](#desktop-apps) a new thread for each session.
 - **DLL Loading (`renderer_windows.go`):**
   - Load `win_renderer.dll` by absolute path from the executable's directory via `windows.LoadLibraryEx`, searching only that directory and System32 for dependencies.
   - Call the renderer from a single dedicated render goroutine (`runtime.LockOSThread()`) that reads complete frames in decode order from a bounded queue. Discard obsolete queued frames on GOP replacement and report decoder failures to the transport.
@@ -320,23 +337,25 @@ freeair/
 ├── go.sum
 ├── README.md
 ├── cmd/
-│   ├── host/
-│   │   ├── main.go                 # macOS CLI modes, recording and signal handling
-│   │   ├── stream.go               # Streaming, pairing and forgetting
-│   │   ├── source.go               # Feeds captured frames to a transport session
-│   │   └── e2e_test.go             # Opt-in full session with a fake screen and renderer
-│   └── client/
-│       ├── main.go                 # Windows CLI modes
-│       └── stream.go               # One viewing session: window, player, statistics
+│   ├── host/                       # macOS commands: streaming, pairing, recording, stand-in setting
+│   ├── client/                     # Windows commands: streaming and pairing
+│   ├── hostapp/                    # FreeAir.app: decisions, messages and the AppKit window
+│   └── clientapp/                  # FreeAir.exe: decisions, messages and the Win32 launcher
 ├── pkg/
 │   └── proto/
 │       ├── frame.go                # Length-prefixed video frame codec
 │       ├── frame_test.go           # Unit tests for serialization, bounds, fuzzing
 │       └── control.go              # Length-prefixed JSON control message types & stream codec
 ├── internal/
-│   ├── standin/                    # Standalone macOS display settings command
+│   ├── hosting/
+│   │   ├── hosting.go              # Checks before streaming, shared by the command and the app
+│   │   ├── source.go               # Feeds captured frames to a transport session
+│   │   └── e2e_test.go             # Opt-in full session with a fake screen and renderer
+│   ├── viewer/                     # One viewing session: window, player, statistics
+│   ├── settings/                   # Saved choices of the desktop apps
+│   ├── standin/                    # macOS stand-in display setting
 │   ├── credstore/                  # Keychain and DPAPI identities, atomic peer pin files
-│   ├── pairing/                    # Terminal approval prompt
+│   ├── pairing/                    # Approval prompt and dialog text
 │   ├── capture/
 │   │   ├── capture.go              # Options, frames, output size and the bounded output queue
 │   │   ├── annexb.go               # Single-copy length-prefixed → Annex B conversion
@@ -362,6 +381,8 @@ freeair/
 │       ├── renderer_windows.go     # `windows.LoadLibraryEx` bindings to `win_renderer.dll`
 │       └── stub_nonwindows.go      # Build-tagged stub for `!windows`
 ├── tools/
+│   ├── package-mac.sh              # Builds and signs FreeAir.app
+│   ├── package-windows.sh          # Builds FreeAir.exe and packs the zip
 │   ├── capture-probe/              # Capture measurements and the display-switch probe
 │   └── test-pattern/               # Motion, clock, sharpness and chroma test page
 └── native/

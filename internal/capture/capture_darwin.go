@@ -9,7 +9,6 @@ import "C"
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -54,8 +53,7 @@ func unregister(id uintptr) {
 
 func checkAccess() error {
 	if C.faCheckAccess() == 0 {
-		return errors.New("capture: Screen Recording permission is required. Allow it for the terminal that runs FreeAir in " +
-			"System Settings > Privacy & Security > Screen & System Audio Recording, then restart the terminal")
+		return ErrNoPermission
 	}
 	return nil
 }

@@ -45,6 +45,10 @@ func resultError(operation string, code int32, detail string) error {
 type WindowOptions struct {
 	Title      string
 	Fullscreen bool
+	// TakeFocus moves the keyboard to the window when it first appears. Windows
+	// does not always do so if another thread of this process has the window in
+	// front.
+	TakeFocus bool
 	// Redraw reports that the picture must be drawn again after a resize or
 	// paint. It may be called before NewWindow returns.
 	Redraw func()

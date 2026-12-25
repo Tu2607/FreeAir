@@ -7,11 +7,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
-	"freeair/internal/capture"
 	"freeair/internal/credstore"
+	"freeair/internal/hosting"
 	"freeair/internal/pairing"
 	"freeair/internal/transport"
 	"github.com/quic-go/quic-go"
@@ -30,57 +29,29 @@ func stream(o options) error {
 	if err != nil {
 		return err
 	}
-	// Check the cheap requirements before macOS may ask for Keychain access.
-	pin, err := store.Pins().Load()
-	if errors.Is(err, transport.ErrNotFound) {
+	host, err := hosting.Open(context.Background(), store, hosting.Options{Capture: o.capture, FPSSet: o.fpsSet, Log: os.Stderr})
+	if errors.Is(err, hosting.ErrNotPaired) {
 		return fmt.Errorf("no viewer is paired; run freeair-host --listen %s --pair first", o.listen)
 	}
 	if err != nil {
 		return err
 	}
-	display, w, h, err := capture.Preflight(o.capture)
-	if err != nil {
-		return err
-	}
-	device, err := store.OpenDevice(deviceName())
-	if err != nil {
-		return err
-	}
 	if o.verbose {
-		fingerprint, err := transport.Fingerprint(pin)
+		fingerprint, err := transport.Fingerprint(host.Viewer)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "Paired viewer fingerprint (SHA-256 SPKI): %s\n", fingerprint)
 	}
-	fmt.Fprintf(os.Stderr, "%s will stream at %dx%d\n", describe(display), w, h)
+	fmt.Fprintf(os.Stderr, "%s will stream at %dx%d\n", hosting.Describe(host.Display), host.Width, host.Height)
 
 	ctx, stop := interruptible()
 	defer stop()
-	src := &source{options: keepDisplay(o.capture, display), fpsSet: o.fpsSet, start: startCapture,
-		displays: capture.Displays, locked: capture.ScreenLocked, log: os.Stderr}
-	err = device.Serve(ctx, o.listen, src, reporter(os.Stderr, o.listen.String()))
+	err = host.Serve(ctx, o.listen, reporter(os.Stderr, o.listen.String()))
 	if ctx.Err() != nil {
 		return nil
 	}
 	return err
-}
-
-// keepDisplay keeps every session on the screen that --display named at startup, because
-// an index can mean another screen once displays change. Index 0 has no fixed
-// screen: it follows the main display.
-func keepDisplay(o capture.Options, d capture.Display) capture.Options {
-	if o.Display != 0 {
-		o.DisplayID = d.ID
-	}
-	return o
-}
-
-func describe(d capture.Display) string {
-	if d.Main {
-		return fmt.Sprintf("main display (ID %d)", d.ID)
-	}
-	return fmt.Sprintf("display ID %d", d.ID)
 }
 
 // reporter prints what Serve reports: first the listener, then each session.
@@ -124,7 +95,7 @@ func pair(o options) error {
 	if err != nil {
 		return err
 	}
-	device, err := store.OpenDevice(deviceName())
+	device, err := hosting.OpenDevice(store)
 	if err != nil {
 		return err
 	}
@@ -171,10 +142,4 @@ func forget(w io.Writer) error {
 		fmt.Fprintln(w, "No viewer was paired. Nothing was removed.")
 	}
 	return nil
-}
-
-// deviceName is the hint shown to the other device during pairing.
-func deviceName() string {
-	name, _ := os.Hostname() // transport names the device if this is empty
-	return strings.ToValidUTF8(name[:min(len(name), 64)], "")
 }

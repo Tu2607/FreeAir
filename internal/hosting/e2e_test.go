@@ -1,4 +1,4 @@
-package main
+package hosting
 
 import (
 	"bytes"
@@ -152,7 +152,7 @@ func TestEndToEnd(t *testing.T) {
 		if err := <-done; !errors.Is(err, lost) {
 			t.Errorf("viewer: %v", err)
 		}
-		t.Logf("host: %v", sessionResult(<-reports))
+		t.Logf("host: %v", <-reports)
 	})
 
 	t.Run("display switch", func(t *testing.T) {

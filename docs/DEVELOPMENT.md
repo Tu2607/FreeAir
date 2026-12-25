@@ -15,6 +15,8 @@ Use the [repository layout](ARCHITECTURE.md#repository-structure). Keep changes 
 | Host binary (`freeair-host`) | macOS 27 on Apple M4, the only tested configuration | Go, `cgo` + Objective-C (ARC), `ScreenCaptureKit`, `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreGraphics`, `IOKit` (lock state), `Security` (Keychain) | Go 1.26.6, Xcode Command Line Tools (`clang`) |
 | Client binary (`freeair-client`) | Windows 10/11 x64 (Nvidia GPU / D3D11) | Go (`golang.org/x/sys/windows`, Win32, DPAPI and DLL calls) | Go 1.26.6 (no MinGW/cgo needed) |
 | Native renderer (`win_renderer.dll`) | Windows 10/11 x64 | C++17, Direct3D 11 (`d3d11`, `dxgi`), FFmpeg shared libs (`avcodec`, `avutil`) | CMake 3.24+, MSVC 2022 (or clang-cl), FFmpeg dev headers/libs (`vcpkg` or prebuilt shared kit) |
+| Mac app (`FreeAir.app`) | macOS 27 on Apple silicon | Go, `cgo` + Objective-C (ARC), `AppKit` and the host's frameworks | Same as the host |
+| PC app (`FreeAir.exe`) | Windows 10/11 x64 | Go, Win32 controls | Same as the client |
 | Shared protocol & transport | Cross-platform | Pure Go (`github.com/quic-go/quic-go`, `crypto/tls`, `crypto/x509`, `crypto/ed25519`, `encoding/binary`, `encoding/json`) | Go 1.26.6 |
 
 Support is claimed only for tested platform versions.
@@ -49,10 +51,35 @@ go build -o dist/freeair-client.exe ./cmd/client
 go test -c -o dist/credstore.test.exe ./internal/credstore
 go test -c -o dist/clientwin.test.exe ./internal/clientwin
 go test -c -o dist/client.test.exe ./cmd/client
+go test -c -o dist/viewer.test.exe ./internal/viewer
+go test -c -o dist/clientapp.test.exe ./cmd/clientapp
 unset CGO_ENABLED GOOS GOARCH
 ```
 
-Copy `dist` to the PC and run each test program with `"-test.v"`. Keep the tests out of the directory that holds `win_renderer.dll`, because one checks what happens without it. Copy only `freeair-client.exe` there.
+Copy `dist` to the PC and run each test program with `"-test.v"`. Two of them open small windows for a moment. Keep the tests out of the directory that holds `win_renderer.dll`, because one checks what happens without it. Copy only `freeair-client.exe` there.
+
+## Building the desktop apps
+
+Build the Mac app on the Mac. It needs the same tools as the host.
+
+```sh
+tools/package-mac.sh
+```
+
+This writes `dist/FreeAir.app`, signs it without a developer certificate and checks that it uses only libraries that come with macOS. macOS can ask for Screen Recording and Keychain access again after each build. The app and `freeair-host` share one identity and pairing.
+
+The Windows zip combines a program built on the Mac with a renderer built on the PC.
+
+1. On the PC, [build the renderer](#building-the-renderer) in a new build folder, then collect the files:
+   ```powershell
+   cmake --install build --config Release --prefix runtime
+   ```
+2. Copy `runtime` to the Mac and pack it:
+   ```sh
+   tools/package-windows.sh dist/runtime
+   ```
+
+This writes `dist/FreeAir-windows.zip`. The script stops if a file is missing or the renderer still needs an installed Visual C++ runtime. Keep `FreeAir.exe.manifest` beside `FreeAir.exe`, because without it the controls have the old Windows look. The zip includes the licences of FFmpeg and FreeAir. Add those of the [Go libraries](#development) before publishing it.
 
 ## Building the renderer
 
@@ -71,6 +98,8 @@ cmake -S native/win_renderer -B build -G "Visual Studio 17 2022" -A x64 "-DFFMPE
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+The Microsoft C++ runtime is built into the DLL. Use a new build folder if an older one was made without this.
 
 Visual Studio 2026 also works. Omit `-G` so that CMake picks the installed version. Visual Studio includes `cmake.exe` and `ctest.exe` under `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin`.
 

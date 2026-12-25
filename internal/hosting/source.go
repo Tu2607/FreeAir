@@ -1,4 +1,4 @@
-package main
+package hosting
 
 import (
 	"context"
@@ -39,9 +39,19 @@ const (
 )
 
 var (
-	errNoReplacement = fmt.Errorf("the main display was disconnected and no new one delivered a picture within %v", recoveryLimit)
-	errLocked        = errors.New("the main display was disconnected while the Mac was locked; unlock it and rerun freeair-client")
+	// ErrNoReplacement ends a session whose display was not replaced in time.
+	ErrNoReplacement = fmt.Errorf("the main display was disconnected and no new one delivered a picture within %v", recoveryLimit)
+	// ErrLocked ends a session that lost its display while the Mac was locked.
+	ErrLocked = errors.New("the main display was disconnected while the Mac was locked; unlock it and rerun freeair-client")
 )
+
+// DisplayConnectedError ends a session when macOS stops the capture of a
+// display that is still there.
+type DisplayConnectedError struct{ ID uint32 }
+
+func (e *DisplayConnectedError) Error() string {
+	return fmt.Sprintf("capture stopped, but its display (ID %d) is still connected; rerun freeair-client", e.ID)
+}
 
 // source captures one display for one viewer session at a time. Transport calls
 // Configure, Run and Close in that order and never concurrently.
@@ -52,6 +62,7 @@ type source struct {
 	displays func() ([]capture.Display, error)
 	locked   func() bool
 	log      io.Writer
+	resized  func(width, height int) // optional, see Options.Resized
 
 	// Session state, released by Close. While replace runs, it belongs to the
 	// goroutine started there.
@@ -96,6 +107,7 @@ func (s *source) Configure(ctx context.Context, hello proto.Hello) (proto.Sessio
 	}
 	s.began = time.Now()
 	fmt.Fprintf(s.log, "viewer connected: %s, %d fps, %d Mbps\n", s.picture(), o.FPS, o.BitrateMbps)
+	s.announce()
 	return s.config, nil
 }
 
@@ -122,7 +134,13 @@ func (s *source) open(ctx context.Context) error {
 // picture describes what is being captured.
 func (s *source) picture() string {
 	w, h := s.capture.Size()
-	return fmt.Sprintf("%s, %dx%d", describe(s.capture.Display()), w, h)
+	return fmt.Sprintf("%s, %dx%d", Describe(s.capture.Display()), w, h)
+}
+
+func (s *source) announce() {
+	if s.resized != nil {
+		s.resized(s.capture.Size())
+	}
 }
 
 // Close releases whatever Configure and Run left behind. It waits for native
@@ -208,7 +226,7 @@ func (s *source) run(ctx context.Context, send sendFunc, refresh <-chan struct{}
 // cannot be interrupted, so they run in a goroutine that Close waits for.
 func (s *source) replace(ctx context.Context) error {
 	lost := time.Now()
-	ctx, cancel := context.WithTimeoutCause(ctx, recoveryLimit, errNoReplacement)
+	ctx, cancel := context.WithTimeoutCause(ctx, recoveryLimit, ErrNoReplacement)
 	defer cancel()
 
 	s.mu.Lock()
@@ -234,6 +252,7 @@ func (s *source) replace(ctx context.Context) error {
 	defer s.mu.Unlock()
 	s.live = s.capture
 	fmt.Fprintf(s.log, "stream resumed after %d ms: %s\n", time.Since(lost).Milliseconds(), s.picture())
+	s.announce()
 	return nil
 }
 
@@ -242,7 +261,7 @@ func (s *source) replace(ctx context.Context) error {
 func (s *source) reopen(ctx context.Context) error {
 	// Streaming across a lock needs its own security decision.
 	if s.locked() {
-		return errLocked
+		return ErrLocked
 	}
 	lost := s.capture.Display()
 	s.release()
@@ -253,13 +272,13 @@ func (s *source) reopen(ctx context.Context) error {
 		return err
 	}
 	if slices.ContainsFunc(ds, func(d capture.Display) bool { return d.ID == lost.ID }) {
-		return fmt.Errorf("capture stopped, but its display (ID %d) is still connected; rerun freeair-client", lost.ID)
+		return &DisplayConnectedError{lost.ID}
 	}
 	for {
 		err := s.open(ctx)
 		if err == nil {
 			if s.locked() {
-				return errLocked
+				return ErrLocked
 			}
 			return nil
 		}
@@ -315,7 +334,7 @@ func (s *source) monitor(ctx context.Context, refresh <-chan struct{}, reports <
 				presented = fmt.Sprint(*viewer.LastPresentedFrame)
 			}
 			fmt.Fprintf(s.log, "%s | sent %d | client presented %s (q=%d drop=%d)\n",
-				statsLine(prev, stats), s.sent.Load(), presented, viewer.QueueDepth, viewer.DroppedFrames)
+				StatsLine(prev, stats), s.sent.Load(), presented, viewer.QueueDepth, viewer.DroppedFrames)
 			s.mu.Unlock()
 			prev = stats
 		}

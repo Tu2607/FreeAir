@@ -22,6 +22,7 @@ const (
 
 // Store holds one role's identity and peer pin.
 type Store struct {
+	dir          string
 	pins         *filePinStore
 	identity     transport.IdentityStore
 	identityLock string
@@ -55,6 +56,7 @@ func newStore(dir string, role Role, identity transport.IdentityStore) (*Store, 
 	}
 	prefix := filepath.Join(dir, string(role))
 	s := &Store{
+		dir:          dir,
 		pins:         &filePinStore{path: prefix + "-peer.pin", lock: prefix + "-peer.lock"},
 		identity:     identity,
 		identityLock: prefix + "-identity.lock",
@@ -66,6 +68,9 @@ func newStore(dir string, role Role, identity transport.IdentityStore) (*Store, 
 	}
 	return s, nil
 }
+
+// Dir returns the storage directory, which only the current user can access.
+func (s *Store) Dir() string { return s.dir }
 
 // Pins returns the store for the approved peer key.
 func (s *Store) Pins() transport.PinStore { return s.pins }

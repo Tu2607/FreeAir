@@ -27,6 +27,7 @@ var (
 	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
 	procRegisterClass                 = user32.NewProc("RegisterClassW")
 	procSendNotifyMessage             = user32.NewProc("SendNotifyMessageW")
+	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetWindowLongPtr              = user32.NewProc("SetWindowLongPtrW")
 	procSetWindowPos                  = user32.NewProc("SetWindowPos")
@@ -107,8 +108,9 @@ type size struct{ width, height int32 }
 
 var errWindowClosed = errors.New("the window has been destroyed")
 
-// Window is the client's only window. The thread that calls NewWindow must be
-// locked, call Run and stay the UI thread.
+// Window shows one stream, and only one can be open. The thread that calls
+// NewWindow must be locked, call Run and stay the UI thread. Each window can have
+// a thread of its own. Run ends only the message loop of its own thread.
 type Window struct {
 	hwnd    uintptr
 	options WindowOptions
@@ -123,17 +125,27 @@ type Window struct {
 	windowed   rect // bordered position to return to from fullscreen
 }
 
-// activeWindow receives every window message. Only the UI thread uses it.
+// activeWindow receives every message of the stream window. Only the UI thread
+// uses it. The next window's thread starts after this one is done with it.
 var activeWindow *Window
 
-// registerClass runs once per process: DPI awareness cannot be set twice and
-// Go never frees a callback.
-var registerClass = sync.OnceValues(func() (*wndClass, error) {
+// EnableDPIAwareness makes every window of this process work in physical pixels.
+// Call it before creating any other window. Windows accepts the setting once per
+// process, so later calls return the first result.
+var EnableDPIAwareness = sync.OnceValue(func() error {
 	if err := procSetProcessDpiAwarenessContext.Find(); err != nil {
-		return nil, fmt.Errorf("FreeAir requires Windows 10 version 1703 or later: %w", err)
+		return fmt.Errorf("FreeAir requires Windows 10 version 1703 or later: %w", err)
 	}
 	if ok, _, err := procSetProcessDpiAwarenessContext.Call(perMonitorAwareV2); ok == 0 {
-		return nil, fmt.Errorf("enable per-monitor DPI awareness: %w", err)
+		return fmt.Errorf("enable per-monitor DPI awareness: %w", err)
+	}
+	return nil
+})
+
+// registerClass runs once per process, because Go never frees a callback.
+var registerClass = sync.OnceValues(func() (*wndClass, error) {
+	if err := EnableDPIAwareness(); err != nil {
+		return nil, err
 	}
 	name, err := windows.UTF16PtrFromString("FreeAirClient")
 	if err != nil {
@@ -160,11 +172,6 @@ func NewWindow(o WindowOptions) (*Window, error) {
 	if activeWindow != nil {
 		return nil, errors.New("a window is already open")
 	}
-	// time.Now advances once per system clock tick, which can take 15.6 ms.
-	// Playback needs 1 ms. Windows restores the rate when the process exits.
-	if err := windows.TimeBeginPeriod(1); err != nil {
-		return nil, fmt.Errorf("raise the clock rate: %w", err)
-	}
 	class, err := registerClass()
 	if err != nil {
 		return nil, err
@@ -173,6 +180,11 @@ func NewWindow(o WindowOptions) (*Window, error) {
 	if err != nil {
 		return nil, err
 	}
+	// time.Now advances once per system clock tick, which can take 15.6 ms.
+	// Playback needs 1 ms until the window is destroyed.
+	if err := windows.TimeBeginPeriod(1); err != nil {
+		return nil, fmt.Errorf("raise the clock rate: %w", err)
+	}
 	w := &Window{options: o, fullscreen: o.Fullscreen, closed: make(chan struct{})}
 	activeWindow = w
 	w.hwnd, _, err = procCreateWindowEx.Call(0, uintptr(unsafe.Pointer(class.className)),
@@ -180,6 +192,7 @@ func NewWindow(o WindowOptions) (*Window, error) {
 		0, 0, uintptr(class.instance), 0)
 	if w.hwnd == 0 {
 		activeWindow = nil
+		windows.TimeEndPeriod(1)
 		return nil, fmt.Errorf("create window: %w", err)
 	}
 	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&w.windowed)))
@@ -318,6 +331,7 @@ func (w *Window) handle(hwnd uintptr, msg uint32, wParam, lParam uintptr) (resul
 	case wmDestroy:
 		w.renderer = nil
 		activeWindow = nil
+		windows.TimeEndPeriod(1)
 		close(w.closed)
 		procPostQuitMessage.Call(0)
 	default:
@@ -346,7 +360,14 @@ func (w *Window) show(width, height int32) error {
 	}
 	w.windowed.right = w.windowed.left + outer.width
 	w.windowed.bottom = w.windowed.top + outer.height
-	return w.applyMode()
+	if err := w.applyMode(); err != nil {
+		return err
+	}
+	if w.options.TakeFocus {
+		w.options.TakeFocus = false // only once
+		procSetForegroundWindow.Call(w.hwnd)
+	}
+	return nil
 }
 
 func (w *Window) toggleFullscreen() {

@@ -1,4 +1,4 @@
-package main
+package hosting
 
 import (
 	"bytes"
@@ -269,7 +269,7 @@ func TestRecoveryDeadline(t *testing.T) {
 				r := startSession(t, m.source, m.send)
 				time.Sleep(time.Minute)
 				m.first.lost <- stopped
-				if err := m.ended(r, 10*time.Second); !errors.Is(err, errNoReplacement) {
+				if err := m.ended(r, 10*time.Second); !errors.Is(err, ErrNoReplacement) {
 					t.Errorf("run: %v", err)
 				}
 				m.Close()
@@ -340,7 +340,7 @@ func TestRecoveryWithStuckNativeCall(t *testing.T) {
 					r := startSession(t, m.source, m.send)
 					began := time.Now()
 					m.first.lost <- stopped
-					end, want := 10*time.Second, errNoReplacement
+					end, want := 10*time.Second, ErrNoReplacement
 					if unpaired {
 						end, want = time.Second, context.Canceled
 						time.AfterFunc(end, r.cancel)

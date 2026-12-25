@@ -13,11 +13,10 @@ import (
 	"runtime"
 	"syscall"
 
-	"freeair/internal/clientwin"
 	"freeair/internal/credstore"
 	"freeair/internal/pairing"
 	"freeair/internal/transport"
-	"freeair/pkg/proto"
+	"freeair/internal/viewer"
 )
 
 // The window's message loop must stay on the main thread.
@@ -156,34 +155,26 @@ func run(args []string, in io.Reader, out, usage io.Writer) error {
 		select {
 		case <-signals:
 			signal.Stop(signals) // a second Ctrl-C ends a stuck teardown
-			cancel(errUserQuit)
+			cancel(viewer.ErrUserQuit)
 		case <-ctx.Done():
 		}
 	}()
 
-	hello := proto.Hello{Codec: "hevc", Chroma: "420-10bit", FPS: uint32(o.fps), BitrateMbps: uint32(o.bitrate)}
-	return stream(ctx, cancel, o, backend{
-		newWindow: func(w clientwin.WindowOptions) (window, error) {
-			created, err := clientwin.NewWindow(w)
-			if err != nil {
-				return nil, err
-			}
-			return created, nil
-		},
-		newPlayer: func(open func() (clientwin.Renderer, error), p clientwin.PlayerOptions) (player, error) {
-			created, err := clientwin.NewPlayer(open, p)
-			if err != nil {
-				return nil, err
-			}
-			return created, nil
-		},
-		view: func(ctx context.Context, decoder transport.Decoder) error {
-			fmt.Fprintf(out, "connecting to %s; the window opens with the first picture\n", o.addr)
-			_, err := device.View(ctx, o.addr, hello, decoder)
-			return err
-		},
-		out: out,
-	})
+	return explain(viewer.Run(ctx, cancel, device, viewer.Options{
+		Addr: o.addr, BufferFrames: o.bufferFrames, Fullscreen: o.fullscreen, IntegerScale: o.integerScale,
+		TitleStats: o.titleStats, FPS: o.fps, BitrateMbps: o.bitrate, Log: out,
+	}))
+}
+
+// explain adds what the user can do about a session error.
+func explain(err error) error {
+	switch {
+	case errors.Is(err, transport.ErrHostBusy):
+		return fmt.Errorf("%w; it may still be ending the previous session, try again in about 10 seconds", err)
+	case errors.Is(err, transport.ErrUntrustedPeer):
+		return fmt.Errorf("%w; to pair again, run --forget on both devices and then --pair on both", err)
+	}
+	return err
 }
 
 func pair(o options, device *transport.Device, in io.Reader, out io.Writer) error {

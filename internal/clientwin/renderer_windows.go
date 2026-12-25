@@ -16,7 +16,8 @@ type rendererAPI struct {
 }
 
 // loadRenderer loads the DLL beside the executable. Its dependencies may come
-// only from that directory or System32. The DLL stays loaded until exit.
+// only from that directory or System32. The DLL stays loaded until exit, so later
+// sessions get the same copy.
 func loadRenderer() (*rendererAPI, error) {
 	exe, err := os.Executable()
 	if err != nil {

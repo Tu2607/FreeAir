@@ -41,6 +41,11 @@ var (
 	ErrDisplayLost = errors.New("capture: the display was disconnected")
 	// ErrNoMainDisplay means that macOS lists no main display at the moment.
 	ErrNoMainDisplay = errors.New("capture: no main display found")
+	// ErrNoPermission means that macOS does not let this program record the screen.
+	ErrNoPermission = errors.New("capture: Screen Recording permission is required. Allow it for the terminal that runs FreeAir in " +
+		"System Settings > Privacy & Security > Screen & System Audio Recording, then restart the terminal")
+	// ErrAboveLimit means that the display has more pixels than a session supports.
+	ErrAboveLimit = fmt.Errorf("above the %dx%d limit", MaxWidth, MaxHeight)
 )
 
 // stopError explains why the platform stopped capture. displayLost comes from
@@ -477,7 +482,7 @@ func outputSize(width, height, target int) (w, h int, scale bool, err error) {
 			if target == 0 {
 				hint = "; use --resolution 1080p or 720p"
 			}
-			return 0, 0, false, fmt.Errorf("capture: display is %dx%d, above the %dx%d limit%s", width, height, MaxWidth, MaxHeight, hint)
+			return 0, 0, false, fmt.Errorf("capture: display is %dx%d, %w%s", width, height, ErrAboveLimit, hint)
 		}
 		return width, height, false, nil
 	}

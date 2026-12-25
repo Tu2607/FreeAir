@@ -8,6 +8,8 @@ The [architecture](../ARCHITECTURE.md) is the design reference. This directory h
 
 Milestone 5 has two approved steps, both complete. [007 — Display-switch recovery](007-display-switch.md) keeps the stream running when the main display changes. It [passed every check](../research/display-switching.md), including a three-hour session. [008 — Stand-in resolution](008-stand-in-resolution.md) adds an optional command for a 1440p stand-in display and [passed its hardware checks](../research/stand-in-resolution.md).
 
+Milestone 6 has one approved step, now being implemented. [009 — Desktop apps](009-desktop-apps.md) adds a small window on each machine for everyday use.
+
 ## Writing step specifications
 
 Use sequential names such as `001-quic-recovery-baseline.md`. Present the draft and path for approval before saving the agreed specification and starting implementation.
