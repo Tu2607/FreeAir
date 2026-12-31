@@ -2,6 +2,10 @@
 
 AirPlay discovery and pairing notes are archived on `legacy/airplay`. See the [archive instructions](../../README.md#airplay-archive) for the pair-setup findings. Record new MVP investigations here.
 
+## Native HEVC 4:4:4
+
+See [picture quality and native HEVC 4:4:4](xf44.md) for the findings, decoder decision and [experiment index](xf44.md#experiment-index), from fullscreen sharpness and colour controls through Windows v18 and Mac v19.
+
 ## Video transport
 
 [Can FreeAir skip a late video frame?](quic-frame-recovery.md) follows one lost packet through QUIC delivery, HEVC decoding and presentation. It compares one video stream, a stream per picture and datagrams.

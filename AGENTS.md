@@ -64,3 +64,21 @@ Keep the current design in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Link to the 
 Each implementation step requires an approved specification under [docs/specs/](docs/specs/README.md).
 Cover the objective, scope, architecture, interfaces, network exposure, failure handling, tests and acceptance criteria.
 Explain the effects on security, convenience and performance. Preserve completed specifications as project history.
+
+## Local LLM Offloading (Basalt / Qwen4)
+A fast local Qwen4-35B-A3B model is available via OpenCode CLI (`basalt/qwen4`, 128K context). Offload token-heavy, self-contained subtasks to it via shell instead of spending cloud tokens:
+
+```bash
+opencode run --model basalt/qwen4 "<self-contained prompt — return code or analysis to stdout only; do not edit files or run destructive commands>"
+```
+
+### Good candidates to offload
+- Summarizing large files, diffs, logs, or unfamiliar modules during exploration
+- Drafting boilerplate, helper functions, refactors, migrations, or unit test suites
+- Generating first-pass implementations from a clear spec and relevant file paths
+
+### Rules
+- Always include exact file paths, types/interfaces, and constraints in the prompt so the run is self-contained.
+- Treat local output as a **draft**: review logic, types, imports, and edge cases before applying any edits yourself.
+- Keep architecture decisions, complex multi-file debugging, and all final file edits/verification in the main session.
+- If the local server is unreachable (PC offline), skip offloading and proceed directly.

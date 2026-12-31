@@ -10,6 +10,8 @@ Milestone 5 has two approved steps, both complete. [007 — Display-switch recov
 
 Milestone 6 has one approved step, now complete. [009 — Desktop apps](009-desktop-apps.md) adds a small window on each machine for everyday use. It was accepted after its [hardware checks](../research/desktop-apps.md).
 
+Milestone 7 begins with [010 — FFmpeg migration](010-ffmpeg-migration.md). The step is approved and awaits implementation and verification.
+
 ## Writing step specifications
 
 Use sequential names such as `001-quic-recovery-baseline.md`. Present the draft and path for approval before saving the agreed specification and starting implementation.
